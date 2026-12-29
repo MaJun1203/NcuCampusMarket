@@ -1,0 +1,429 @@
+import { dataKey, tokenKey } from "../session";
+import { seed, time } from "./seed";
+import { imageUrl, imageKeys, compress } from "./images";
+
+const find = (rows, id) => rows.find((r) => r.id === Number(id));
+function requireRow(row, message = "记录不存在") {
+  if (!row) throw new Error(message);
+  return row;
+}
+function remove(rows, row) {
+  rows.splice(rows.indexOf(requireRow(row)), 1);
+}
+
+async function digest(value) {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(value),
+  );
+  return Array.from(new Uint8Array(bytes)).join("-");
+}
+
+export default async function adapter(config) {
+  const url = new URL(config.url, location.origin);
+  const path = url.pathname.slice(1);
+  const params = { ...Object.fromEntries(url.searchParams), ...config.params };
+  const body =
+    typeof config.data === "string" ? JSON.parse(config.data) : config.data;
+  const response = { config, status: 200, statusText: "OK", headers: {} };
+  try {
+    const photo =
+      path === "file/upload" ? await compress(body.get("file")) : null;
+    const password = body?.password ?? body?.oldPassword;
+    const hash = password ? await digest(password) : null;
+    const nextHash = body?.newPassword ? await digest(body.newPassword) : null;
+    const stored = localStorage.getItem(dataKey);
+    const db = stored ? JSON.parse(stored) : seed();
+    const data = route(
+      db,
+      path,
+      config.method,
+      params,
+      body,
+      photo,
+      hash,
+      nextHash,
+    );
+    if (!stored || config.method !== "get" || /^product\/\d+$/.test(path))
+      localStorage.setItem(dataKey, JSON.stringify(db));
+    return { ...response, data: { code: 200, data } };
+  } catch (e) {
+    return {
+      ...response,
+      data: {
+        code: 400,
+        message:
+          e.name === "QuotaExceededError"
+            ? "演示存储已满，请重置数据或选择更小的图片"
+            : e.message,
+      },
+    };
+  }
+}
+
+function route(db, path, method, q, b, photo, hash, nextHash) {
+  const [group, action, part] = path.split("/");
+  const id = Number(action);
+  const uid = Number(localStorage.getItem(tokenKey)?.split(":")[1]);
+  const { users, products, categories, transactions, ratings, reports, chats } =
+    db;
+  const me = find(users, uid);
+  const now = time();
+  const create = (rows, fields) => {
+    const row = { ...fields, id: db.next++, createTime: now };
+    rows.unshift(row);
+    return row;
+  };
+  const validPassword = (u) =>
+    db.credentials[u.id]
+      ? hash === db.credentials[u.id]
+      : (b.password ?? b.oldPassword) ===
+        (u.role === "ADMIN" ? "admin123" : "demo123");
+  if (path === "user/login") {
+    const user = users.find((u) => [u.phone, u.username].includes(b.account));
+    requireRow(
+      user?.status && validPassword(user),
+      "演示账号或密码错误，或账号已禁用",
+    );
+    return { token: "demo:" + user.id, userInfo: user };
+  }
+  if (path === "user/register") {
+    requireRow(!users.some((u) => u.phone === b.phone), "手机号已注册");
+    const user = create(users, {
+      phone: b.phone,
+      username: b.phone,
+      nickname: "同学" + b.phone.slice(-4),
+      role: "USER",
+      status: 1,
+    });
+    db.credentials[user.id] = hash;
+    return user;
+  }
+  const page = (rows) => {
+    const size = Number(q.pageSize) || 10,
+      start = ((Number(q.page) || 1) - 1) * size;
+    return { total: rows.length, records: rows.slice(start, start + size) };
+  };
+  const matches = (...fields) =>
+    fields
+      .join(" ")
+      .toLowerCase()
+      .includes((q.keyword || "").trim().toLowerCase());
+  const nickname = (id) => find(users, id)?.nickname || "已注销用户";
+  const favorite = (productId) =>
+    db.favorites.find((f) => f.userId === uid && f.productId === productId);
+  const listing = (p) => ({
+    ...p,
+    seller: find(users, p.userId) || {
+      id: p.userId,
+      nickname: nickname(p.userId),
+    },
+    sellerNickname: nickname(p.userId),
+    categoryName: find(categories, p.categoryId)?.name || "其他",
+    favorited: !!favorite(p.id),
+    buyerNickname: nicknameOrEmpty(p),
+    images: (p.photos ?? [p.icon]).map((k) => imageUrl(k, db.photos)).join(","),
+  });
+  function nicknameOrEmpty(p) {
+    const order = transactions.find(
+      (t) => t.productId === p.id && t.status !== "CANCELLED",
+    );
+    return order ? nickname(order.buyerId) : "";
+  }
+  if (path === "category/list")
+    return [...categories].sort((a, b) => a.sort - b.sort);
+  if (path === "user/profile/public") return requireRow(find(users, q.id));
+  if (path === "product/list" || action === "sold-by-seller") {
+    const seller = Number(part || q.userId);
+    return page(
+      products
+        .filter(
+          (p) =>
+            p.status === (part ? "SOLD" : "SELLING") &&
+            (!seller || p.userId === seller) &&
+            (!q.categoryId || p.categoryId === Number(q.categoryId)) &&
+            matches(p.title, p.description),
+        )
+        .map(listing),
+    );
+  }
+  if (group === "product" && id && method === "get") {
+    const p = requireRow(find(products, id));
+    p.viewCount++;
+    return listing(p);
+  }
+  if (group === "message" && method === "get") {
+    return page(
+      db.comments
+        .filter((c) => c.productId === id)
+        .map((c) => ({
+          ...c,
+          userNickname: nickname(c.userId),
+          seller: c.userId === find(products, id)?.userId,
+        })),
+    );
+  }
+  if (path.startsWith("rating/seller/")) {
+    const detailRatings = ratings.filter((r) => r.sellerId === Number(part)),
+      count = detailRatings.length;
+    return {
+      detailRatings,
+      count,
+      avgScore: count
+        ? +(detailRatings.reduce((sum, r) => sum + r.score, 0) / count).toFixed(
+            1,
+          )
+        : 0,
+    };
+  }
+  if (group === "ai") return assistant(action, q);
+  requireRow(me?.status, "请先登录有效演示账号");
+  if (path === "user/profile") {
+    if (method === "put") {
+      requireRow(
+        !users.some((u) => u !== me && u.phone === b.phone),
+        "手机号已使用",
+      );
+      Object.assign(me, b);
+    }
+    return me;
+  }
+  if (path === "user/password") {
+    requireRow(validPassword(me), "原密码错误");
+    db.credentials[uid] = nextHash;
+    return true;
+  }
+  if (path === "file/upload") {
+    const key = "photo:" + db.next++;
+    db.photos[key] = photo;
+    return imageUrl(key, db.photos);
+  }
+  if (path === "product/my")
+    return page(products.filter((p) => p.userId === uid).map(listing));
+  if (group === "product") {
+    if (action === "publish")
+      return create(products, {
+        ...b,
+        images: undefined,
+        photos: imageKeys(b.images),
+        userId: uid,
+        status: "SELLING",
+        viewCount: 0,
+      });
+    const p = requireRow(find(products, id));
+    requireRow(p.userId === uid, "只能管理自己的商品");
+    if (method === "delete") return remove(products, p);
+    if (part === "status") return (p.status = q.status);
+    return Object.assign(p, b, {
+      images: undefined,
+      photos: imageKeys(b.images),
+    });
+  }
+  if (path === "favorite/list")
+    return page(products.filter((p) => favorite(p.id)).map(listing));
+  if (group === "favorite") {
+    if (method === "delete") return remove(db.favorites, favorite(id));
+    const productId = Number(q.productId);
+    if (!favorite(productId)) db.favorites.unshift({ productId, userId: uid });
+    return true;
+  }
+  if (group === "message") {
+    if (method === "delete") return remove(db.comments, find(db.comments, id));
+    return create(db.comments, {
+      ...q,
+      productId: Number(q.productId),
+      userId: uid,
+    });
+  }
+  if (path === "report")
+    return create(reports, { ...b, userId: uid, status: "PENDING" });
+  if (group === "transaction") {
+    const mine = transactions.filter((t) =>
+      [t.buyerId, t.sellerId].includes(uid),
+    );
+    if (action === "list") return page(mine);
+    if (action === "create") {
+      const p = requireRow(find(products, q.productId));
+      requireRow(p.status === "SELLING" && p.userId !== uid, "该商品无法购买");
+      p.status = "SOLD";
+      return create(transactions, {
+        productId: p.id,
+        buyerId: uid,
+        sellerId: p.userId,
+        status: "PENDING",
+        updateTime: now,
+      });
+    }
+    const t = requireRow(find(mine, id));
+    const p = listing(find(products, t.productId) || { title: "已删除商品" });
+    if (part === "status") {
+      requireRow(
+        { PENDING: ["PAID", "CANCELLED"], PAID: ["COMPLETED"] }[
+          t.status
+        ]?.includes(q.status),
+        "交易状态已变化",
+      );
+      if (q.status === "CANCELLED")
+        requireRow(find(products, t.productId)).status = "SELLING";
+      return Object.assign(t, { status: q.status, updateTime: now });
+    }
+    const rating = ratings.find((r) => r.transactionId === t.id);
+    return {
+      ...t,
+      myRole: t.buyerId === uid ? "买家" : "卖家",
+      productTitle: p.title,
+      productImages: p.images,
+      productCategoryName: p.categoryName,
+      productCondition: p.condition,
+      productPrice: p.price,
+      productOriginalPrice: p.originalPrice,
+      productDescription: p.description,
+      sellerNickname: p.sellerNickname,
+      sellerPhone: p.seller.phone,
+      myRating: rating?.score,
+      myRatingId: rating?.id,
+      myRatingContent: rating?.content,
+    };
+  }
+  if (group === "rating") {
+    if (id) return Object.assign(requireRow(find(ratings, id)), b);
+    const t = requireRow(find(transactions, b.transactionId));
+    return create(ratings, { ...b, productId: t.productId });
+  }
+  if (group === "chat") {
+    const mine = chats.filter((c) => c.members.includes(uid));
+    const summaries = mine.map((c) => {
+      const last = c.messages.at(-1);
+      return {
+        id: c.id,
+        otherNickname: nickname(c.members.find((i) => i !== uid)),
+        lastMessage: last?.content,
+        lastTime: last?.createTime,
+        unread: c.messages.filter((m) => m.senderId !== uid && !m.read).length,
+      };
+    });
+    if (action === "conversations") return summaries;
+    if (action === "unread")
+      return { total: summaries.reduce((n, c) => n + c.unread, 0) };
+    if (action === "conversation") {
+      const other = Number(b.sellerId);
+      const chat =
+        mine.find((c) => c.members.includes(other)) ||
+        create(chats, { members: [uid, other], messages: [] });
+      return { conversationId: chat.id };
+    }
+    const chat = requireRow(find(mine, part || q.conversationId));
+    if (action === "read") {
+      chat.messages.forEach((m) => {
+        if (m.senderId !== uid) m.read = true;
+      });
+      return true;
+    }
+    if (action === "messages") return page(chat.messages);
+    if (action === "send") {
+      chat.messages.push({
+        id: db.next++,
+        senderId: uid,
+        content: q.content,
+        createTime: now,
+      });
+      remove(chats, chat);
+      chats.unshift(chat);
+      return true;
+    }
+  }
+  if (group === "admin" && me.role === "ADMIN") {
+    if (action === "dashboard") return dashboard(db);
+    const rows = { users, products, transactions, reports, categories }[action];
+    if (method === "get")
+      return page(
+        (action === "products" ? rows.map(listing) : rows).filter(
+          (r) =>
+            (!q.status || r.status === q.status) &&
+            (!part || r.status === part.toUpperCase()) &&
+            matches(
+              r.title,
+              r.username,
+              r.nickname,
+              r.phone,
+              r.id,
+              r.productId,
+            ),
+        ),
+      );
+    if (method === "post" && action === "categories")
+      return create(categories, b);
+    const row = requireRow(find(rows, part));
+    if (method === "delete") return remove(rows, row);
+    if (action === "categories") return Object.assign(row, b);
+    row.status = action === "users" ? 1 - row.status : q.status;
+    return row;
+  }
+  throw new Error("未模拟接口：" + path);
+}
+
+function dashboard({ users, products, transactions, reports }) {
+  return {
+    userCount: users.length,
+    productCount: products.length,
+    sellingCount: products.filter((p) => p.status === "SELLING").length,
+    soldCount: products.filter((p) => p.status === "SOLD").length,
+    transactionCount: transactions.length,
+    pendingReportCount: reports.filter((r) => r.status === "PENDING").length,
+    dailyStats: Array.from({ length: 7 }, (_, i) => {
+      const date = time(6 - i).slice(0, 10);
+      const count = (rows) =>
+        rows.filter((r) => r.createTime.startsWith(date)).length;
+      return {
+        date,
+        newUsers: count(users),
+        newProducts: count(products),
+        newTransactions: count(transactions),
+      };
+    }),
+  };
+}
+
+function assistant(action, q) {
+  const risky = /定金|先款|转账|押金/.test(q.title + q.description);
+  const price = Math.round(
+    Number(q.originalPrice) *
+      ({ 全新: 0.85, 几乎全新: 0.72, 明显使用痕迹: 0.35 }[q.condition] || 0.55),
+  );
+  switch (action) {
+    case "customer-service":
+      return {
+        answer: /发布/.test(q.question)
+          ? "点击顶部「发布商品」，填写成色、售价与面交地点后提交。"
+          : /收藏/.test(q.question)
+            ? "在商品详情点击「收藏」，再从头像菜单打开「我的收藏」。"
+            : "在商品页点击「立即购买」，从头像菜单进入「我的交易」模拟付款和收货。演示不会真实扣款。",
+      };
+    case "risk-check":
+      return {
+        riskLevel: risky ? "高风险" : "低风险",
+        suggestion: risky
+          ? "含预付款相关描述，请勿提前转账。"
+          : "建议在校内公共场所验货后交易。",
+      };
+    case "generate-title":
+      return {
+        title: (q.category || "校园闲置") + " · " + q.description.slice(0, 20),
+      };
+    case "optimize-description":
+      return {
+        description:
+          q.description +
+          "。成色：" +
+          (q.condition || "见实物") +
+          "，支持校内当面验货，时间地点可私聊。",
+      };
+    case "price-suggestion":
+      return {
+        suggestedPrice: price,
+        priceRange:
+          "¥" + Math.round(price * 0.9) + " – ¥" + Math.round(price * 1.1),
+        referenceNote: "本地模拟估价，按原价和成色折算。",
+      };
+  }
+}

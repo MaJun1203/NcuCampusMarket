@@ -1,0 +1,30 @@
+# Java / Maven
+backend/target/
+target/
+*.class
+*.log
+
+# Runtime uploads
+backend/uploads/
+uploads/
+
+# Node
+frontend/node_modules/
+node_modules/
+frontend/dist/
+dist/
+
+# Environment and local configuration
+.env
+.env.*
+!.env.example
+application-local.yml
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
