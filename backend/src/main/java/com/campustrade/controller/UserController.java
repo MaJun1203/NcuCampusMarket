@@ -5,6 +5,7 @@ import com.campustrade.dto.LoginDto;
 import com.campustrade.dto.RegisterDto;
 import com.campustrade.service.UserService;
 import com.campustrade.vo.UserInfoVo;
+import com.campustrade.vo.PublicProfile;
 import jakarta.validation.Valid;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
@@ -34,8 +35,9 @@ public class UserController {
     }
 
     @GetMapping("/profile/public")
-    public Result<UserInfoVo> publicProfile(@RequestParam Long id) {
-        return Result.success(userService.getProfile(id));
+    public Result<PublicProfile> publicProfile(@RequestParam Long id) {
+        var user = userService.getProfile(id);
+        return Result.success(new PublicProfile(id, user.getNickname(), user.getAvatar(), user.getCreateTime()));
     }
 
     @PutMapping("/profile")

@@ -93,6 +93,7 @@ export function seed() {
     (status, i) => ({
       id: i + 1,
       productId: 15 + i,
+      snapshot: { ...products[15 + i] },
       sellerId: products[15 + i].userId,
       buyerId: i === 2 ? 3 : 1,
       status,

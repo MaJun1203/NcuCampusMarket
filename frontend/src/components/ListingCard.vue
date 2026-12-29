@@ -17,7 +17,11 @@
         <p class="muted">
           {{ [item.categoryName, item.condition].filter(Boolean).join(" · ") }}
         </p>
-        <strong>¥ {{ Number(item.price).toLocaleString("zh-CN") }}</strong>
+        <strong>{{
+          item.price == null
+            ? "价格未记录"
+            : "¥ " + Number(item.price).toLocaleString("zh-CN")
+        }}</strong>
       </div>
     </router-link>
     <div v-if="$slots.default" class="listing-controls"><slot /></div>

@@ -45,21 +45,7 @@ public class PriceSamples {
         }
         if (feed.isBlank()) return result;
         try {
-            Path path = Path.of(feed);
-            if (Files.size(path) > 2_000_000) throw new IllegalArgumentException("Feed exceeds 2MB");
-            Quote[] quotes = json.readValue(path.toFile(), Quote[].class);
-            LocalDate today = LocalDate.now();
-            Map<String,Quote> latest = new HashMap<>();
-            for (Quote q : quotes) {
-                if (q == null || q.id() == null || q.id().isBlank() || q.observedAt() == null
-                        || !Double.isFinite(q.price()) || q.price() <= 0) continue;
-                LocalDate date;
-                try { date = LocalDate.parse(q.observedAt()); }
-                catch (java.time.format.DateTimeParseException ignored) { continue; }
-                if (date.isAfter(today) || date.isBefore(today.minusDays(30))) continue;
-                latest.merge(q.id(), q, (a,b) -> a.observedAt().compareTo(b.observedAt()) > 0 ? a : b);
-            }
-            result.put("external", latest.values().stream()
+            result.put("external", quotes().stream()
                     .filter(q -> category.equals(q.category()) && condition.equals(q.condition())
                             && normalize(q.title()).equals(key))
                     .sorted(Comparator.comparing(Quote::observedAt).reversed().thenComparing(Quote::id))
@@ -71,7 +57,35 @@ public class PriceSamples {
         return result;
     }
 
+    private record Stamp(java.nio.file.attribute.FileTime modified, long size, Object fileKey, LocalDate date) {}
+    private Stamp cachedStamp;
+    private List<Quote> cachedQuotes = List.of();
+
+    private synchronized List<Quote> quotes() throws java.io.IOException {
+        Path path = Path.of(feed);
+        var attrs = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class);
+        LocalDate today = LocalDate.now();
+        var stamp = new Stamp(attrs.lastModifiedTime(), attrs.size(), attrs.fileKey(), today);
+        if (stamp.equals(cachedStamp)) return cachedQuotes;
+        if (attrs.size() > 2_000_000) throw new IllegalArgumentException("Feed exceeds 2MB");
+        Quote[] quotes = json.readValue(path.toFile(), Quote[].class);
+
+        Map<String,Quote> latest = new HashMap<>();
+        for (Quote q : quotes) {
+            if (q == null || q.id() == null || q.id().isBlank() || q.observedAt() == null
+                    || !Double.isFinite(q.price()) || q.price() <= 0) continue;
+            LocalDate date;
+            try { date = LocalDate.parse(q.observedAt()); }
+            catch (java.time.format.DateTimeParseException ignored) { continue; }
+            if (date.isAfter(today) || date.isBefore(today.minusDays(30))) continue;
+            latest.merge(q.id(), q, (a,b) -> a.observedAt().compareTo(b.observedAt()) > 0 ? a : b);
+        }
+        cachedQuotes = List.copyOf(latest.values());
+        cachedStamp = stamp;
+        return cachedQuotes;
+    }
+
     private String normalize(String title) {
-        return title == null ? "" : title.replace(" ", "").toLowerCase(Locale.ROOT);
+        return title == null ? "" : title.replaceAll("[ _　-]+", "").toLowerCase(Locale.ROOT);
     }
 }

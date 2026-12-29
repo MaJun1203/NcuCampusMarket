@@ -18,7 +18,7 @@ public class ProductDetailVo {
     private Integer viewCount;
     private String categoryName;
     private Long categoryId;
-    private UserInfoVo seller;
+    private PublicProfile seller;
     private String buyerNickname;
     private boolean favorited;
     private LocalDateTime createTime;

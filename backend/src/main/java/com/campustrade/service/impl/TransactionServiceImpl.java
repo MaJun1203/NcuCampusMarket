@@ -19,12 +19,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 @Service
 public class TransactionServiceImpl implements TransactionService {
 
+    @Autowired private com.campustrade.service.PurchaseGate gate;
     @Autowired private TransactionMapper transactionMapper;
     @Autowired private ProductMapper productMapper;
     @Autowired private UserMapper userMapper;
@@ -34,49 +33,49 @@ public class TransactionServiceImpl implements TransactionService {
     @Override
     @Transactional
     public Long create(Long buyerId, Long productId) {
+        gate.enter(productId);
+        // Conditional write acquires the row lock until order insertion commits.
+        if (productMapper.reserve(productId, buyerId) != 1)
+            throw new IllegalStateException("商品已被购买、不可售或属于自己");
         Product product = productMapper.selectById(productId);
-        if (product == null) throw new RuntimeException("商品不存在");
-        if (!"SELLING".equals(product.getStatus())) throw new RuntimeException("该商品已下架或已售出");
-        if (product.getUserId().equals(buyerId)) throw new RuntimeException("不能购买自己发布的商品");
-
-        // Update product status to SOLD
-        product.setStatus("SOLD");
-        productMapper.updateById(product);
-
-        // Create transaction
         Transaction tx = new Transaction();
         tx.setProductId(productId);
         tx.setSellerId(product.getUserId());
         tx.setBuyerId(buyerId);
         tx.setStatus("PENDING");
-        transactionMapper.insert(tx);
+        tx.setProductPrice(product.getPrice());
+        tx.setProductTitle(product.getTitle());
+        tx.setProductCondition(product.getCondition());
+        tx.setProductCategoryId(product.getCategoryId());
+        tx.setProductImages(product.getImages());
+        if (transactionMapper.insert(tx) != 1) throw new IllegalStateException("订单创建失败");
         return tx.getId();
     }
 
-   @Override
-   public void updateStatus(Long userId, Long transactionId, String status) {
-       Transaction tx = transactionMapper.selectById(transactionId);
-       if (tx == null) throw new RuntimeException("交易不存在");
-       if (!Set.of("PENDING", "PAID", "COMPLETED", "CANCELLED").contains(status)) {
-           throw new RuntimeException("无效的交易状态");
-       }
-
-       // Only buyer or seller can update
-       if (!tx.getBuyerId().equals(userId) && !tx.getSellerId().equals(userId)) {
-           throw new RuntimeException("无权操作");
-       }
-
-       tx.setStatus(status);
-       transactionMapper.updateById(tx);
-         // If canceled, revert product to SELLING so it can be re-listed
-         if ("CANCELLED".equals(status)) {
-             Product product = productMapper.selectById(tx.getProductId());
-             if (product != null) {
-                 product.setStatus("SELLING");
-                 productMapper.updateById(product);
-             }
-         }
-   }
+    @Override
+    @Transactional
+    public void updateStatus(Long userId, Long transactionId, String status) {
+        Transaction tx = transactionMapper.selectById(transactionId);
+        if (tx == null) throw new IllegalArgumentException("交易不存在");
+        boolean buyer = tx.getBuyerId().equals(userId);
+        boolean seller = tx.getSellerId().equals(userId);
+        String expected = switch (status) {
+            case "CANCELLED" -> buyer || seller ? "PENDING" : null;
+            case "PAID" -> buyer ? "PENDING" : null;
+            case "COMPLETED" -> buyer ? "PAID" : null;
+            default -> null;
+        };
+        if (expected == null) throw new IllegalArgumentException("无权执行该交易操作");
+        // Always lock product before order, including cancellation.
+        productMapper.lockListing(tx.getProductId());
+        var change = new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Transaction>()
+                .eq(Transaction::getId, transactionId).eq(Transaction::getStatus, expected)
+                .set(Transaction::getStatus, status).setSql("update_time=CURRENT_TIMESTAMP");
+        if (transactionMapper.update(null, change) != 1)
+            throw new IllegalStateException("交易状态已变化，请刷新");
+        if ("CANCELLED".equals(status) && productMapper.release(tx.getProductId()) != 1)
+            throw new IllegalStateException("商品状态异常，取消失败");
+    }
 
     @Override
     public IPage<Transaction> getMyTransactions(Long userId, int page, int pageSize) {
@@ -117,14 +116,14 @@ public class TransactionServiceImpl implements TransactionService {
         // Product info
         Product product = productMapper.selectById(t.getProductId());
         if (product != null) {
-            vo.setProductTitle(product.getTitle());
             vo.setProductDescription(product.getDescription());
-            vo.setProductPrice(product.getPrice());
             vo.setProductOriginalPrice(product.getOriginalPrice());
-            vo.setProductCondition(product.getCondition());
-            vo.setProductImages(product.getImages());
-            if (product.getCategoryId() != null) {
-                var cat = categoryMapper.selectById(product.getCategoryId());
+            if (t.getProductTitle() == null) {
+                vo.setProductTitle(product.getTitle());
+                vo.setProductImages(product.getImages());
+            }
+            if (t.getProductCategoryId() != null) {
+                var cat = categoryMapper.selectById(t.getProductCategoryId());
                 if (cat != null) vo.setProductCategoryName(cat.getName());
             }
         }
@@ -133,7 +132,6 @@ public class TransactionServiceImpl implements TransactionService {
         var seller = userMapper.selectById(t.getSellerId());
         if (seller != null) {
             vo.setSellerNickname(seller.getNickname());
-            vo.setSellerPhone(seller.getPhone());
             vo.setSellerAvatar(seller.getAvatar());
         }
 

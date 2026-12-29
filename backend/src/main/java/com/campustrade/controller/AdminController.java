@@ -20,6 +20,7 @@ import java.util.Map;
 public class AdminController {
 
     @Autowired private UserMapper userMapper;
+    @Autowired private com.campustrade.service.ProductService productService;
     @Autowired private ProductMapper productMapper;
     @Autowired private TransactionMapper transactionMapper;
     @Autowired private ReportMapper reportMapper;
@@ -110,10 +111,7 @@ public class AdminController {
 
     @PutMapping("/products/{id}/status")
     public Result<?> updateProductStatus(@PathVariable Long id, @RequestParam String status) {
-        Product product = productMapper.selectById(id);
-        if (product == null) return Result.error(404, "商品不存在");
-        product.setStatus(status);
-        productMapper.updateById(product);
+        productService.moderateStatus(id,status);
         return Result.success();
     }
 

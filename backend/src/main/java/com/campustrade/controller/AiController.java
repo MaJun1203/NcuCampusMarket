@@ -29,7 +29,9 @@ public class AiController {
         if (originalPrice != null && (!Double.isFinite(originalPrice) || originalPrice < 0 || originalPrice > 99999999.99))
             return Result.error(400,"请填写有效原价");
         var result = aiService.priceSuggestion(category, condition, originalPrice);
-        result.put("samples", priceSamples.collect(title, category, condition, excludeId));
+        var samples = priceSamples.collect(title, category, condition, excludeId);
+        result.put("samples", samples);
+        com.campustrade.service.MarketEstimate.apply(result, samples);
         return Result.success(result);
     }
     @PostMapping("/customer-service")

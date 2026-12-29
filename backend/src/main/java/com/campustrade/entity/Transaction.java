@@ -11,6 +11,11 @@ public class Transaction {
     private Long sellerId;
     private Long buyerId;
     private String status;
+    private java.math.BigDecimal productPrice;
+    private String productTitle;
+    private String productImages;
+    private String productCondition;
+    private Long productCategoryId;
     @TableField(fill = FieldFill.INSERT)
     private LocalDateTime createTime;
     @TableField(fill = FieldFill.INSERT_UPDATE)

@@ -2,23 +2,23 @@
 import { createRouter, createWebHistory } from "vue-router";
 import { useUserStore } from "../stores/user";
 import HomePage from "../views/HomePage.vue";
-import Login from "../views/Login.vue";
-import Register from "../views/Register.vue";
-import ProductDetail from "../views/ProductDetail.vue";
-import PublishProduct from "../views/PublishProduct.vue";
-import MyProducts from "../views/MyProducts.vue";
-import MyFavorites from "../views/MyFavorites.vue";
-import Profile from "../views/Profile.vue";
-import AiAssistant from "../views/AiAssistant.vue";
+const Login = () => import("../views/Login.vue");
+const Register = () => import("../views/Register.vue");
+const ProductDetail = () => import("../views/ProductDetail.vue");
+const PublishProduct = () => import("../views/PublishProduct.vue");
+const MyProducts = () => import("../views/MyProducts.vue");
+const MyFavorites = () => import("../views/MyFavorites.vue");
+const Profile = () => import("../views/Profile.vue");
+const AiAssistant = () => import("../views/AiAssistant.vue");
 
 // Admin
-import AdminLayout from "../views/AdminLayout.vue";
-import AdminDashboard from "../views/AdminDashboard.vue";
-import AdminUsers from "../views/AdminUsers.vue";
-import AdminProducts from "../views/AdminProducts.vue";
-import AdminOrders from "../views/AdminOrders.vue";
-import AdminReports from "../views/AdminReports.vue";
-import AdminCategories from "../views/AdminCategories.vue";
+const AdminLayout = () => import("../views/AdminLayout.vue");
+const AdminDashboard = () => import("../views/AdminDashboard.vue");
+const AdminUsers = () => import("../views/AdminUsers.vue");
+const AdminProducts = () => import("../views/AdminProducts.vue");
+const AdminOrders = () => import("../views/AdminOrders.vue");
+const AdminReports = () => import("../views/AdminReports.vue");
+const AdminCategories = () => import("../views/AdminCategories.vue");
 
 const routes = [
   { path: "/", redirect: demo ? "/home" : "/login" },

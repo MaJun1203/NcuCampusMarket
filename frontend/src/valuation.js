@@ -26,15 +26,15 @@ function quantile(sorted, p) {
 function median(values) {
   return values.length ? round(quantile(values, 0.5)) : null;
 }
-export function estimate(base, samples = {}, manual = []) {
+export function estimate(base, samples = {}, manual = [], serverMarket) {
   const groups = [
     { label: "校内在售", values: samples.campus || [] },
-    { label: "已完成订单关联标价", values: samples.completed || [] },
+    { label: "已完成订单下单价", values: samples.completed || [] },
   ];
   if (samples.external)
     groups.push({ label: "外部导入", values: samples.external });
-  if (manual.length) groups.push({ label: "手动录入", values: manual });
-  const total = groups.reduce((n, g) => n + g.values.length, 0);
+
+  const automatic = groups.reduce((n, g) => n + g.values.length, 0);
   const sorted = () => groups.flatMap((g) => g.values).sort((a, b) => a - b);
   for (const g of groups)
     g.values = g.values
@@ -42,9 +42,23 @@ export function estimate(base, samples = {}, manual = []) {
       .filter((v) => Number.isFinite(v) && v > 0)
       .sort((a, b) => a - b);
   const raw = sorted();
-  const middle = quantile(raw, 0.5);
+  const anchor = quantile(raw, 0.5);
+  const enough =
+    serverMarket ||
+    raw.filter((v) => v >= anchor * 0.4 && v <= anchor * 2).length >= 3;
+  const extra = enough ? [] : manual;
+  if (extra.length)
+    groups.push({
+      label: "手动录入",
+      values: extra
+        .map(Number)
+        .filter((n) => Number.isFinite(n) && n > 0)
+        .sort((a, b) => a - b),
+    });
+  const total = automatic + extra.length;
+  const middle = anchor ?? quantile(sorted(), 0.5);
   for (const g of groups) {
-    if (raw.length >= 3)
+    if (total >= 3)
       g.values = g.values.filter((v) => v >= middle * 0.4 && v <= middle * 2);
     g.median = median(g.values);
   }
@@ -52,7 +66,7 @@ export function estimate(base, samples = {}, manual = []) {
   const count = filtered.length;
   const market = count >= 3;
   const baseline = Number(base) > 0 ? Number(base) : null;
-  const price = market ? median(filtered) : baseline;
+  const price = serverMarket?.price ?? (market ? median(filtered) : baseline);
   const range =
     price == null
       ? null
@@ -61,7 +75,8 @@ export function estimate(base, samples = {}, manual = []) {
         : [round(price * 0.85), round(price * 1.15)];
   return {
     price,
-    range,
+    range: serverMarket?.range ?? range,
+    automatic: !!enough,
     market,
     groups,
     count,

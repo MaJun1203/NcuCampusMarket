@@ -33,34 +33,37 @@
     <p v-if="data.samples?.externalUnavailable" class="notice">
       未能读取外部行情文件。
     </p>
-    <div class="line manual">
-      <b>补充同款标价</b>
-      <a
-        v-if="title?.trim()"
-        :href="
-          'https://www.goofish.com/search?q=' + encodeURIComponent(title.trim())
-        "
-        rel="noopener noreferrer"
-        target="_blank"
-        >去闲鱼查同款 ↗</a
-      >
-    </div>
-    <p class="caption">
-      选同型号、同成色的不同商品，价格用空格分隔。仅本次计算，不会自动读取闲鱼。
-    </p>
-    <el-input
-      v-model="text"
-      maxlength="1200"
-      placeholder="例如 3200 3450 3600"
-      clearable
-      aria-label="手动录入同款价格"
-    />
-    <p v-if="prices === null" class="notice">
-      请输入最多 100 个正数，保留两位以内小数，不用千位逗号或货币符号。
-    </p>
-    <button v-if="demo && !text" class="example" @click="fillExample">
-      试填一组模拟价格
-    </button>
+    <template v-if="!report.automatic">
+      <div class="line manual">
+        <b>补充同款标价</b>
+        <a
+          v-if="title?.trim()"
+          :href="
+            'https://www.goofish.com/search?q=' +
+            encodeURIComponent(title.trim())
+          "
+          rel="noopener noreferrer"
+          target="_blank"
+          >去闲鱼查同款 ↗</a
+        >
+      </div>
+      <p class="caption">
+        选同型号、同成色的不同商品，价格用空格分隔。仅本次计算，不会自动读取闲鱼。
+      </p>
+      <el-input
+        v-model="text"
+        maxlength="1200"
+        placeholder="例如 3200 3450 3600"
+        clearable
+        aria-label="手动录入同款价格"
+      />
+      <p v-if="prices === null" class="notice">
+        请输入最多 100 个正数，保留两位以内小数，不用千位逗号或货币符号。
+      </p>
+      <button v-if="demo && !text" class="example" @click="fillExample">
+        试填一组模拟价格
+      </button>
+    </template>
     <el-button
       v-if="adopt"
       type="primary"
@@ -86,7 +89,12 @@ function fillExample() {
 }
 const prices = computed(() => parsePrices(text.value));
 const report = computed(() =>
-  estimate(props.data.suggestedPrice, props.data.samples, prices.value || []),
+  estimate(
+    props.data.suggestedPrice,
+    props.data.samples,
+    prices.value || [],
+    props.data.market,
+  ),
 );
 </script>
 <style scoped>

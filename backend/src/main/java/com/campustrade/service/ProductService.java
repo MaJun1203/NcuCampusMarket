@@ -13,5 +13,6 @@ public interface ProductService {
     IPage<ProductListVo> getList(ProductSearchDto dto);
     IPage<ProductListVo> getMyProducts(Long userId, int page, int pageSize);
     IPage<ProductListVo> getSoldBySeller(Long sellerId, int pageNum, int pageSize);
+    void moderateStatus(Long productId, String status);
     void updateStatus(Long userId, Long productId, String status);
 }

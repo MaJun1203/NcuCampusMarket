@@ -25,7 +25,6 @@ public class TransactionDetailVo {
 
     // Seller info
     private String sellerNickname;
-    private String sellerPhone;
     private String sellerAvatar;
 
     // Buyer info (current user's role)

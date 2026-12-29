@@ -19,7 +19,12 @@ public class AiServiceImpl implements AiService {
     @Value("${ai.model:gpt-3.5-turbo}")
     private String model;
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate;
+
+    public AiServiceImpl(org.springframework.boot.web.client.RestTemplateBuilder builder) {
+        restTemplate = builder.setConnectTimeout(java.time.Duration.ofSeconds(3))
+            .setReadTimeout(java.time.Duration.ofSeconds(10)).build();
+    }
 
     private Map<String,Object> callAI(String systemPrompt, String userMessage) {
         Map<String,Object> result = new HashMap<>();

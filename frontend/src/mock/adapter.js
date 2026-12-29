@@ -112,29 +112,51 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
   const nickname = (id) => find(users, id)?.nickname || "已注销用户";
   const favorite = (productId) =>
     db.favorites.find((f) => f.userId === uid && f.productId === productId);
+  const publicUser = ({ id, nickname, avatar, createTime }) => ({
+    id,
+    nickname,
+    avatar,
+    createTime,
+  });
+  function editable(id) {
+    requireRow(
+      !transactions.some(
+        (t) => t.productId === id && ["PENDING", "PAID"].includes(t.status),
+      ),
+      "商品有进行中的交易，暂不能修改",
+    );
+  }
   const listing = (p) => ({
     ...p,
-    seller: find(users, p.userId) || {
-      id: p.userId,
-      nickname: nickname(p.userId),
-    },
+    seller: publicUser(
+      find(users, p.userId) || {
+        id: p.userId,
+        nickname: nickname(p.userId),
+      },
+    ),
     sellerNickname: nickname(p.userId),
     categoryName: find(categories, p.categoryId)?.name || "其他",
     favorited: !!favorite(p.id),
-    buyerNickname: nicknameOrEmpty(p),
     images: (p.photos ?? [p.icon]).map((k) => imageUrl(k, db.photos)).join(","),
   });
-  function nicknameOrEmpty(p) {
-    const order = transactions.find(
-      (t) => t.productId === p.id && t.status !== "CANCELLED",
-    );
-    return order ? nickname(order.buyerId) : "";
-  }
   if (path === "category/list")
     return [...categories].sort((a, b) => a.sort - b.sort);
-  if (path === "user/profile/public") return requireRow(find(users, q.id));
+  if (path === "user/profile/public")
+    return publicUser(requireRow(find(users, q.id)));
   if (path === "product/list" || action === "sold-by-seller") {
     const seller = Number(part || q.userId);
+    if (action === "sold-by-seller")
+      return page(
+        transactions
+          .filter((t) => t.sellerId === seller && t.status === "COMPLETED")
+          .map((t) =>
+            listing({
+              ...(t.snapshot || find(products, t.productId)),
+              price: t.snapshot?.price ?? null,
+              status: "SOLD",
+            }),
+          ),
+      );
     return page(
       products
         .filter(
@@ -212,9 +234,19 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
       });
     const p = requireRow(find(products, id));
     requireRow(p.userId === uid, "只能管理自己的商品");
+    editable(p.id);
     if (method === "delete") return remove(products, p);
-    if (part === "status") return (p.status = q.status);
+    if (part === "status") {
+      requireRow(
+        ["SELLING", "SOLD", "TAKEN_DOWN"].includes(q.status),
+        "商品状态无效",
+      );
+      return (p.status = q.status);
+    }
     return Object.assign(p, b, {
+      id: p.id,
+      userId: uid,
+      status: p.status,
       images: undefined,
       photos: imageKeys(b.images),
     });
@@ -241,12 +273,28 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
     const mine = transactions.filter((t) =>
       [t.buyerId, t.sellerId].includes(uid),
     );
-    if (action === "list") return page(mine);
+    if (action === "list")
+      return page(
+        mine.map((t) => {
+          const product = listing(
+            t.snapshot ||
+              find(products, t.productId) || { title: "已删除商品" },
+          );
+          return {
+            ...t,
+            productTitle: product.title,
+            productImages: product.images,
+            productPrice: t.snapshot?.price ?? null,
+          };
+        }),
+      );
     if (action === "create") {
       const p = requireRow(find(products, q.productId));
       requireRow(p.status === "SELLING" && p.userId !== uid, "该商品无法购买");
+      editable(p.id);
       p.status = "SOLD";
       return create(transactions, {
+        snapshot: { ...p },
         productId: p.id,
         buyerId: uid,
         sellerId: p.userId,
@@ -255,12 +303,15 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
       });
     }
     const t = requireRow(find(mine, id));
-    const p = listing(find(products, t.productId) || { title: "已删除商品" });
+    const p = listing(
+      t.snapshot || find(products, t.productId) || { title: "已删除商品" },
+    );
     if (part === "status") {
       requireRow(
-        { PENDING: ["PAID", "CANCELLED"], PAID: ["COMPLETED"] }[
-          t.status
-        ]?.includes(q.status),
+        (q.status === "CANCELLED" || t.buyerId === uid) &&
+          { PENDING: ["PAID", "CANCELLED"], PAID: ["COMPLETED"] }[
+            t.status
+          ]?.includes(q.status),
         "交易状态已变化",
       );
       if (q.status === "CANCELLED")
@@ -275,20 +326,41 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
       productImages: p.images,
       productCategoryName: p.categoryName,
       productCondition: p.condition,
-      productPrice: p.price,
+      productPrice: t.snapshot?.price ?? null,
       productOriginalPrice: p.originalPrice,
       productDescription: p.description,
       sellerNickname: p.sellerNickname,
-      sellerPhone: p.seller.phone,
       myRating: rating?.score,
       myRatingId: rating?.id,
       myRatingContent: rating?.content,
     };
   }
   if (group === "rating") {
-    if (id) return Object.assign(requireRow(find(ratings, id)), b);
-    const t = requireRow(find(transactions, b.transactionId));
-    return create(ratings, { ...b, productId: t.productId });
+    requireRow(
+      Number.isInteger(b.score) && b.score >= 1 && b.score <= 5,
+      "评分必须在 1 到 5 分之间",
+    );
+    const previous = id ? requireRow(find(ratings, id)) : null;
+    const t = requireRow(
+      find(transactions, previous?.transactionId ?? b.transactionId),
+    );
+    requireRow(
+      t.buyerId === uid && t.status === "COMPLETED",
+      "只有买家可以评价已完成的订单",
+    );
+    const fields = { score: b.score, content: b.content };
+    if (previous) return Object.assign(previous, fields);
+    requireRow(
+      !ratings.some((r) => r.transactionId === t.id),
+      "已评价过此交易",
+    );
+    return create(ratings, {
+      ...fields,
+      transactionId: t.id,
+      sellerId: t.sellerId,
+      userId: uid,
+      productId: t.productId,
+    });
   }
   if (group === "chat") {
     const mine = chats.filter((c) => c.members.includes(uid));
@@ -354,6 +426,7 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
     if (method === "post" && action === "categories")
       return create(categories, b);
     const row = requireRow(find(rows, part));
+    if (action === "products") editable(row.id);
     if (method === "delete") return remove(rows, row);
     if (action === "categories") return Object.assign(row, b);
     row.status = action === "users" ? 1 - row.status : q.status;
@@ -415,33 +488,29 @@ function assistant(action, q, db) {
           "，支持校内当面验货，时间地点可私聊。",
       };
     case "price-suggestion": {
-      const key = (s) => (s || "").replaceAll(" ", "").toLowerCase();
+      const key = (s) => (s || "").replace(/[ _　-]+/g, "").toLowerCase();
       const now = Date.now(),
         recent = (t) => now - Date.parse(t.replace(" ", "T")) <= 90 * 86400000;
-      const rows = db.products.filter(
-        (p) =>
-          key(q.title).length >= 2 &&
-          key(p.title) === key(q.title) &&
-          p.id !== Number(q.excludeId) &&
-          find(db.categories, p.categoryId)?.name === q.category &&
-          p.condition === q.condition,
-      );
+      const matchesProduct = (p) =>
+        key(q.title).length >= 2 &&
+        key(p.title) === key(q.title) &&
+        p.id !== Number(q.excludeId) &&
+        find(db.categories, p.categoryId)?.name === q.category &&
+        p.condition === q.condition;
+      const rows = db.products.filter(matchesProduct);
       const samples = {
         campus: rows
           .filter((p) => p.status === "SELLING" && recent(p.createTime))
           .map((p) => p.price),
-        completed: rows
+        completed: db.transactions
           .filter(
-            (p) =>
-              p.status === "SOLD" &&
-              db.transactions.some(
-                (t) =>
-                  t.productId === p.id &&
-                  t.status === "COMPLETED" &&
-                  recent(t.updateTime || t.createTime),
-              ),
+            (t) =>
+              t.status === "COMPLETED" &&
+              t.snapshot &&
+              recent(t.updateTime || t.createTime) &&
+              matchesProduct(t.snapshot),
           )
-          .map((p) => p.price),
+          .map((t) => t.snapshot.price),
       };
       const amount = Number(q.originalPrice) || 0;
       const condition =

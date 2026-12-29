@@ -17,7 +17,8 @@ import com.campustrade.mapper.UserMapper;
 import com.campustrade.service.ProductService;
 import com.campustrade.vo.ProductDetailVo;
 import com.campustrade.vo.ProductListVo;
-import com.campustrade.vo.UserInfoVo;
+import com.campustrade.vo.PublicProfile;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -42,18 +43,18 @@ public class ProductServiceImpl implements ProductService {
         return product.getId();
     }
     @Override
+    @Transactional
     public void update(Long userId, Long productId, ProductPublishDto dto) {
-        Product product = productMapper.selectById(productId);
-        if (product == null) throw new RuntimeException("商品不存在");
+        Product product = editable(productId);
         if (!product.getUserId().equals(userId)) throw new RuntimeException("无权操作");
         BeanUtils.copyProperties(dto, product);
         product.setId(productId);
         productMapper.updateById(product);
     }
     @Override
+    @Transactional
     public void delete(Long userId, Long productId) {
-        Product product = productMapper.selectById(productId);
-        if (product == null) throw new RuntimeException("商品不存在");
+        Product product = editable(productId);
         if (!product.getUserId().equals(userId)) throw new RuntimeException("无权操作");
         productMapper.deleteById(productId);
     }
@@ -61,8 +62,8 @@ public class ProductServiceImpl implements ProductService {
     public ProductDetailVo getDetail(Long productId, Long currentUserId) {
         Product product = productMapper.selectById(productId);
         if (product == null) throw new RuntimeException("商品不存在");
+        productMapper.recordView(productId);
         product.setViewCount(product.getViewCount() == null ? 1 : product.getViewCount() + 1);
-        productMapper.updateById(product);
         ProductDetailVo vo = new ProductDetailVo();
         BeanUtils.copyProperties(product, vo);
         Category category = categoryMapper.selectById(product.getCategoryId());
@@ -72,41 +73,12 @@ public class ProductServiceImpl implements ProductService {
         }
         User seller = userMapper.selectById(product.getUserId());
         if (seller != null) {
-            UserInfoVo sellerVo = new UserInfoVo();
-            BeanUtils.copyProperties(seller, sellerVo);
-            vo.setSeller(sellerVo);
+            vo.setSeller(new PublicProfile(seller.getId(), seller.getNickname(), seller.getAvatar(), seller.getCreateTime()));
         }
         if (currentUserId != null) {
             Long count = favoriteMapper.selectCount(new LambdaQueryWrapper<Favorite>()
                 .eq(Favorite::getUserId, currentUserId).eq(Favorite::getProductId, productId));
             vo.setFavorited(count > 0);
-        }
-        // Set buyer info for sold products
-   if ("SOLD".equals(product.getStatus())) {
-       Transaction tx = transactionMapper.selectOne(
-           new LambdaQueryWrapper<Transaction>()
-               .eq(Transaction::getProductId, productId)
-               .orderByDesc(Transaction::getCreateTime)
-               .last("LIMIT 1"));
-        if (tx != null && "COMPLETED".equals(tx.getStatus())) {
-                User buyer = userMapper.selectById(tx.getBuyerId());
-                if (buyer != null) {
-                    if (buyer.getNickname() != null && !buyer.getNickname().isEmpty()) {
-                        vo.setBuyerNickname(buyer.getNickname());
-                    } else {
-                        vo.setBuyerNickname(buyer.getUsername());
-                    }
-       }
-        // Seller-marked as sold (no completed transaction), show seller
-        if (vo.getBuyerNickname() == null) {
-            if (vo.getSeller() != null) {
-                String sellerName = vo.getSeller().getNickname() != null ? vo.getSeller().getNickname() : vo.getSeller().getUsername();
-                vo.setBuyerNickname(sellerName + "（卖家标记已售）");
-            } else {
-                vo.setBuyerNickname("卖家标记已售");
-            }
-        }
-   }
         }
         return vo;
     }
@@ -130,16 +102,32 @@ public class ProductServiceImpl implements ProductService {
             wrapper.orderByDesc(Product::getCreateTime);
         }
         IPage<Product> productPage = productMapper.selectPage(page, wrapper);
+        return toListings(productPage, true);
+    }
+
+    private IPage<ProductListVo> toListings(IPage<Product> productPage, boolean includeSeller) {
         IPage<ProductListVo> voPage = new Page<>(productPage.getCurrent(), productPage.getSize(), productPage.getTotal());
+        var rows = productPage.getRecords();
+        if (rows.isEmpty()) return voPage;
+        var categories = categoryMapper.selectList(new LambdaQueryWrapper<Category>()
+                .select(Category::getId, Category::getName)
+                .in(Category::getId, rows.stream().map(Product::getCategoryId).distinct().toList()))
+                .stream().collect(Collectors.toMap(Category::getId, c -> c));
+        java.util.Map<Long,User> sellers = includeSeller
+                ? userMapper.selectList(new LambdaQueryWrapper<User>()
+                    .select(User::getId, User::getNickname)
+                    .in(User::getId, rows.stream().map(Product::getUserId).distinct().toList()))
+                    .stream().collect(Collectors.toMap(User::getId, u -> u))
+                : java.util.Map.of();
         voPage.setRecords(productPage.getRecords().stream().map(p -> {
             ProductListVo vo = new ProductListVo();
             BeanUtils.copyProperties(p, vo);
             if (p.getImages() != null && !p.getImages().isEmpty()) {
                 vo.setImages(p.getImages().split(",")[0]);
             }
-            Category cat = categoryMapper.selectById(p.getCategoryId());
+            Category cat = categories.get(p.getCategoryId());
             if (cat != null) vo.setCategoryName(cat.getName());
-            User seller = userMapper.selectById(p.getUserId());
+            User seller = sellers.get(p.getUserId());
             if (seller != null) vo.setSellerNickname(seller.getNickname());
             return vo;
         }).collect(Collectors.toList()));
@@ -151,18 +139,7 @@ public class ProductServiceImpl implements ProductService {
         LambdaQueryWrapper<Product> wrapper = new LambdaQueryWrapper<Product>()
             .eq(Product::getUserId, userId).orderByDesc(Product::getCreateTime);
         IPage<Product> productPage = productMapper.selectPage(page, wrapper);
-        IPage<ProductListVo> voPage = new Page<>(productPage.getCurrent(), productPage.getSize(), productPage.getTotal());
-        voPage.setRecords(productPage.getRecords().stream().map(p -> {
-            ProductListVo vo = new ProductListVo();
-            BeanUtils.copyProperties(p, vo);
-            if (p.getImages() != null && !p.getImages().isEmpty()) {
-                vo.setImages(p.getImages().split(",")[0]);
-            }
-            Category cat = categoryMapper.selectById(p.getCategoryId());
-            if (cat != null) vo.setCategoryName(cat.getName());
-            return vo;
-        }).collect(Collectors.toList()));
-        return voPage;
+        return toListings(productPage, false);
     }
     @Override
     public IPage<ProductListVo> getSoldBySeller(Long sellerId, int pageNum, int pageSize) {
@@ -181,9 +158,11 @@ public class ProductServiceImpl implements ProductService {
                 com.campustrade.entity.Category cat = categoryMapper.selectById(p.getCategoryId());
                 if (cat != null) vo.setCategoryName(cat.getName());
             }
-            User buyer = userMapper.selectById(tx.getBuyerId());
-            if (buyer != null) {
-                vo.setBuyerNickname(buyer.getNickname() != null ? buyer.getNickname() : buyer.getUsername());
+            vo.setPrice(tx.getProductPrice());
+            if (tx.getProductTitle() != null) {
+                vo.setTitle(tx.getProductTitle());
+                vo.setImages(tx.getProductImages());
+                vo.setCondition(tx.getProductCondition());
             }
             return vo;
         }).collect(java.util.stream.Collectors.toList()));
@@ -191,10 +170,28 @@ public class ProductServiceImpl implements ProductService {
     }
 
     @Override
+    @Transactional
     public void updateStatus(Long userId, Long productId, String status) {
-        Product product = productMapper.selectById(productId);
-        if (product == null) throw new RuntimeException("商品不存在");
+        Product product = editable(productId);
         if (!product.getUserId().equals(userId)) throw new RuntimeException("无权操作");
+        changeStatus(product, status);
+    }
+
+    @Override
+    @Transactional
+    public void moderateStatus(Long id, String status) {
+        changeStatus(editable(id), status);
+    }
+
+    private Product editable(Long id) {
+        if (productMapper.lockListing(id) == null) throw new IllegalArgumentException("商品不存在");
+        if (transactionMapper.openOrders(id) > 0) throw new IllegalStateException("商品有进行中的交易，暂不能修改");
+        return productMapper.selectById(id);
+    }
+
+    private void changeStatus(Product product, String status) {
+        if (!java.util.Set.of("SELLING", "TAKEN_DOWN", "SOLD").contains(status))
+            throw new IllegalArgumentException("商品状态无效");
         product.setStatus(status);
         productMapper.updateById(product);
     }

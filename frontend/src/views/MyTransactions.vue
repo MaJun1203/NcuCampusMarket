@@ -9,8 +9,8 @@
     <article class="surface order" v-for="row in transactions" :key="row.id">
       <div class="order-art">
         <img
-          v-if="row.info?.productImages"
-          :src="row.info.productImages.split(',')[0]"
+          v-if="row.productImages"
+          :src="row.productImages.split(',')[0]"
           alt=""
         /><el-icon v-else size="32"><Goods /></el-icon>
       </div>
@@ -19,22 +19,22 @@
           {{ row.sellerId === userId ? "我卖出的" : "我买到的" }} ·
           {{ txStatusText(row.status) }}
         </p>
-        <h3>{{ row.info?.productTitle || "商品 #" + row.productId }}</h3>
+        <h3>{{ row.productTitle || "商品 #" + row.productId }}</h3>
         <p class="muted">订单 #{{ row.id }} · {{ row.createTime }}</p>
       </div>
-      <strong v-if="row.info" class="amount"
-        >¥ {{ row.info.productPrice }}</strong
-      >
+      <strong class="amount">{{
+        row.productPrice == null ? "历史价格未记录" : "¥ " + row.productPrice
+      }}</strong>
       <div class="actions">
         <el-button @click="showDetail(row)">查看详情</el-button>
         <el-button
-          v-if="row.status === 'PENDING'"
+          v-if="row.buyerId === userId && row.status === 'PENDING'"
           type="primary"
           @click="updateStatus(row.id, 'PAID')"
           >标记付款</el-button
         >
         <el-button
-          v-if="row.status === 'PAID'"
+          v-if="row.buyerId === userId && row.status === 'PAID'"
           type="primary"
           @click="updateStatus(row.id, 'COMPLETED')"
           >确认收货</el-button
@@ -75,7 +75,11 @@
             <p>
               {{ detail.productCategoryName }} · {{ detail.productCondition }}
             </p>
-            <strong class="amount">¥ {{ detail.productPrice }}</strong>
+            <strong class="amount">{{
+              detail.productPrice == null
+                ? "历史价格未记录"
+                : "¥ " + detail.productPrice
+            }}</strong>
             <s v-if="detail.productOriginalPrice"
               >¥ {{ detail.productOriginalPrice }}</s
             >
@@ -85,7 +89,6 @@
         <div class="person">
           <div>
             <b>卖家 · {{ detail.sellerNickname }}</b>
-            <p>{{ detail.sellerPhone }}</p>
           </div>
           <el-button type="primary" plain @click="contactSeller">{{
             detail.myRole === "买家" ? "联系卖家" : "联系买家"
@@ -185,14 +188,6 @@ async function fetchData() {
   try {
     const res = await getMyTransactions({ page: currentPage.value, pageSize });
     transactions.value = res.data?.records || [];
-    // List responses only contain transaction IDs and status.
-    for (const row of transactions.value) {
-      getTransactionDetail(row.id)
-        .then(({ data }) => {
-          row.info = data;
-        })
-        .catch(() => {});
-    }
     total.value = res.data?.total || 0;
   } catch (e) {
   } finally {
