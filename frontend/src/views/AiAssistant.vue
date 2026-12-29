@@ -92,7 +92,16 @@
     </section>
     <section class="surface tool" v-show="tool === 2">
       <h3>这件闲置值多少？</h3>
-      <p class="muted">根据商品分类、成色和购入价格获取建议。</p>
+      <p class="muted">
+        填写型号、分类和成色，匹配校内同款。原价用于样本不足时估算。
+      </p>
+      <el-input
+        v-model="priceTitle"
+        maxlength="120"
+        placeholder="商品标题或型号，如 MacBook Air M2"
+        clearable
+        style="margin-bottom: 10px"
+      />
       <el-select
         v-model="priceCategory"
         placeholder="选择分类"
@@ -130,27 +139,17 @@
         style="margin-left: 10px"
         >获取估价</el-button
       >
-      <el-card
+      <PriceReport
         v-if="priceSuggestion"
-        shadow="never"
-        style="margin-top: 10px; background: #f0f9eb"
-      >
-        <p>
-          建议售价:
-          <strong style="color: #e6a23c; font-size: 22px"
-            >￥{{ priceSuggestion.suggestedPrice }}</strong
-          >
-        </p>
-        <p>参考范围: {{ priceSuggestion.priceRange }}</p>
-        <p style="color: #909399; font-size: 12px; margin-top: 5px">
-          {{ priceSuggestion.referenceNote }}
-        </p>
-      </el-card>
+        :data="priceSuggestion"
+        :title="priceTitle"
+      />
     </section>
   </section>
 </template>
 <script setup>
-import { ref, nextTick, onMounted } from "vue";
+import PriceReport from "../components/PriceReport.vue";
+import { watch, ref, nextTick, onMounted } from "vue";
 import { ElMessage } from "element-plus";
 import { getCategoryList } from "../api/category";
 import { customerService, riskCheck, getPriceSuggestion } from "../api/ai";
@@ -175,9 +174,15 @@ const riskResult = ref(null);
 const categories = ref([]);
 const priceCategory = ref("");
 const priceCondition = ref("");
-const priceOriginal = ref(0);
+const priceTitle = ref("");
+const priceOriginal = ref(null);
 const priceLoading = ref(false);
 const priceSuggestion = ref(null);
+let version = 0;
+watch([priceTitle, priceCategory, priceCondition, priceOriginal], () => {
+  version++;
+  priceSuggestion.value = null;
+});
 
 onMounted(async () => {
   try {
@@ -225,14 +230,21 @@ async function handleRiskCheck() {
 }
 
 async function handlePriceCheck() {
+  if (!priceCondition.value || !priceCategory.value)
+    return ElMessage.warning("请选择分类和成色");
+  if (priceTitle.value.trim().length < 2 && !priceOriginal.value)
+    return ElMessage.warning("请填写商品型号或购入原价");
+  const id = ++version;
+  priceSuggestion.value = null;
   priceLoading.value = true;
   try {
     const res = await getPriceSuggestion({
+      title: priceTitle.value.trim(),
       category: priceCategory.value,
       condition: priceCondition.value,
       originalPrice: priceOriginal.value,
     });
-    priceSuggestion.value = res.data;
+    if (version === id) priceSuggestion.value = res.data;
   } catch (e) {
   } finally {
     priceLoading.value = false;

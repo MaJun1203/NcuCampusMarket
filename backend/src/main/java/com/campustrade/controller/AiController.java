@@ -1,12 +1,14 @@
 package com.campustrade.controller;
 import com.campustrade.common.Result;
 import com.campustrade.service.AiService;
+import com.campustrade.service.PriceSamples;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 import java.util.Map;
 @RestController
 @RequestMapping("/api/ai")
 public class AiController {
+    @Autowired private PriceSamples priceSamples;
     @Autowired private AiService aiService;
     @PostMapping("/generate-title")
     public Result<Map<String,Object>> generateTitle(@RequestParam String description,
@@ -21,8 +23,14 @@ public class AiController {
     @PostMapping("/price-suggestion")
     public Result<Map<String,Object>> priceSuggestion(@RequestParam(required = false) String category,
             @RequestParam(required = false) String condition,
-            @RequestParam(required = false) Double originalPrice) {
-        return Result.success(aiService.priceSuggestion(category, condition, originalPrice));
+            @RequestParam(required = false) Double originalPrice,
+            @RequestParam(required = false) String title,
+            @RequestParam(required = false) Long excludeId) {
+        if (originalPrice != null && (!Double.isFinite(originalPrice) || originalPrice < 0 || originalPrice > 99999999.99))
+            return Result.error(400,"请填写有效原价");
+        var result = aiService.priceSuggestion(category, condition, originalPrice);
+        result.put("samples", priceSamples.collect(title, category, condition, excludeId));
+        return Result.success(result);
     }
     @PostMapping("/customer-service")
     public Result<Map<String,Object>> customerService(@RequestParam String question) {

@@ -176,7 +176,7 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
         : 0,
     };
   }
-  if (group === "ai") return assistant(action, q);
+  if (group === "ai") return assistant(action, q, db);
   requireRow(me?.status, "请先登录有效演示账号");
   if (path === "user/profile") {
     if (method === "put") {
@@ -384,12 +384,8 @@ function dashboard({ users, products, transactions, reports }) {
   };
 }
 
-function assistant(action, q) {
+function assistant(action, q, db) {
   const risky = /定金|先款|转账|押金/.test(q.title + q.description);
-  const price = Math.round(
-    Number(q.originalPrice) *
-      ({ 全新: 0.85, 几乎全新: 0.72, 明显使用痕迹: 0.35 }[q.condition] || 0.55),
-  );
   switch (action) {
     case "customer-service":
       return {
@@ -418,12 +414,56 @@ function assistant(action, q) {
           (q.condition || "见实物") +
           "，支持校内当面验货，时间地点可私聊。",
       };
-    case "price-suggestion":
-      return {
-        suggestedPrice: price,
-        priceRange:
-          "¥" + Math.round(price * 0.9) + " – ¥" + Math.round(price * 1.1),
-        referenceNote: "本地模拟估价，按原价和成色折算。",
+    case "price-suggestion": {
+      const key = (s) => (s || "").replaceAll(" ", "").toLowerCase();
+      const now = Date.now(),
+        recent = (t) => now - Date.parse(t.replace(" ", "T")) <= 90 * 86400000;
+      const rows = db.products.filter(
+        (p) =>
+          key(q.title).length >= 2 &&
+          key(p.title) === key(q.title) &&
+          p.id !== Number(q.excludeId) &&
+          find(db.categories, p.categoryId)?.name === q.category &&
+          p.condition === q.condition,
+      );
+      const samples = {
+        campus: rows
+          .filter((p) => p.status === "SELLING" && recent(p.createTime))
+          .map((p) => p.price),
+        completed: rows
+          .filter(
+            (p) =>
+              p.status === "SOLD" &&
+              db.transactions.some(
+                (t) =>
+                  t.productId === p.id &&
+                  t.status === "COMPLETED" &&
+                  recent(t.updateTime || t.createTime),
+              ),
+          )
+          .map((p) => p.price),
       };
+      const amount = Number(q.originalPrice) || 0;
+      const condition =
+        { 全新: 1, 几乎全新: 0.85, 轻微使用痕迹: 0.7, 明显使用痕迹: 0.5 }[
+          q.condition
+        ] || 0.3;
+      const category = /电子|数码/.test(q.category)
+        ? 0.9
+        : /教材|书籍/.test(q.category)
+          ? 0.7
+          : /体育|运动/.test(q.category)
+            ? 0.85
+            : /生活/.test(q.category)
+              ? 0.8
+              : 1;
+      const factor =
+        amount > 5000 ? 0.85 : amount > 2000 ? 0.9 : amount > 500 ? 0.95 : 1;
+      return {
+        suggestedPrice:
+          Math.round(amount * condition * category * factor * 100) / 100,
+        samples,
+      };
+    }
   }
 }

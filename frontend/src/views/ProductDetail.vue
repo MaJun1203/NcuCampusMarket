@@ -42,9 +42,11 @@
             <s v-if="product.originalPrice">¥ {{ product.originalPrice }}</s>
             <button @click="checkPriceSuggestion">AI 估价</button>
           </div>
-          <p v-if="priceSuggestion" class="muted">
-            参考区间 {{ priceSuggestion.priceRange }}
-          </p>
+          <PriceReport
+            v-if="priceSuggestion"
+            :data="priceSuggestion"
+            :title="product.title"
+          />
           <p class="description">{{ product.description || "暂无描述" }}</p>
           <router-link
             v-if="product.seller"
@@ -244,6 +246,7 @@
 </template>
 
 <script setup>
+import PriceReport from "../components/PriceReport.vue";
 import { ref, onMounted, computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -407,7 +410,9 @@ async function checkPriceSuggestion() {
     const res = await getPriceSuggestion({
       category: product.value.categoryName,
       condition: product.value.condition,
-      originalPrice: product.value.originalPrice || product.value.price,
+      title: product.value.title,
+      excludeId: product.value.id,
+      originalPrice: product.value.originalPrice,
     });
     priceSuggestion.value = res.data;
   } catch (e) {}

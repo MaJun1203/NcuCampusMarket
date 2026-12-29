@@ -154,69 +154,27 @@
         >
       </aside></el-form
     >
-    <!-- AI Price Suggestion Dialog -->
-    <el-dialog v-model="showPriceDialog" title="AI估价建议" width="420px">
-      <div v-if="priceData">
-        <div
-          style="
-            background: #f5f7fa;
-            padding: 12px;
-            border-radius: 8px;
-            margin-bottom: 16px;
-            font-size: 13px;
-            color: #606266;
-          "
-        >
-          <span
-            >原价 <strong>￥{{ form.originalPrice }}</strong></span
-          >
-          <span style="margin: 0 12px">|</span>
-          <span
-            >成色 <strong>{{ form.condition }}</strong></span
-          >
-          <span style="margin: 0 12px">|</span>
-          <span
-            >分类 <strong>{{ priceCategoryLabel }}</strong></span
-          >
-        </div>
-        <p style="font-size: 14px; color: #606266; margin-bottom: 6px">
-          建议售价
-        </p>
-        <p style="margin: 0 0 8px 0">
-          <strong style="color: #e6a23c; font-size: 28px"
-            >￥{{ priceData.suggestedPrice }}</strong
-          >
-        </p>
-        <p style="color: #909399; font-size: 13px">
-          参考范围: {{ priceData.priceRange }}
-        </p>
-        <p
-          style="
-            color: #909399;
-            font-size: 12px;
-            margin-top: 10px;
-            border-top: 1px solid #ebeef5;
-            padding-top: 10px;
-          "
-        >
-          {{ priceData.referenceNote }}
-        </p>
-        <div style="margin-top: 18px; display: flex; gap: 10px">
-          <el-button
-            type="primary"
-            @click="
-              form.price = priceData.suggestedPrice;
-              showPriceDialog = false;
-            "
-            >采纳此价格</el-button
-          >
-          <el-button @click="showPriceDialog = false">自行填写</el-button>
-        </div>
-      </div>
+    <el-dialog
+      v-model="showPriceDialog"
+      title="闲置估价"
+      width="510px"
+      destroy-on-close
+    >
+      <PriceReport
+        v-if="priceData"
+        :data="priceData"
+        :title="form.title"
+        adopt
+        @adopt="
+          form.price = $event;
+          showPriceDialog = false;
+        "
+      />
     </el-dialog>
   </section>
 </template>
 <script setup>
+import PriceReport from "../components/PriceReport.vue";
 import { ref, reactive, onMounted } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
@@ -242,7 +200,7 @@ const editMode = ref(false);
 const productId = ref(null);
 const showPriceDialog = ref(false);
 const priceData = ref(null);
-const priceCategoryLabel = ref("未指定");
+
 const imageList = ref([]);
 const form = reactive({
   title: "",
@@ -378,8 +336,10 @@ async function handlePriceSuggestion() {
   }
   try {
     const cat = categories.value.find((c) => c.id === form.categoryId);
-    priceCategoryLabel.value = cat?.name || "未指定";
+
     const res = await getPriceSuggestion({
+      title: form.title,
+      excludeId: productId.value,
       category: cat?.name,
       condition: form.condition,
       originalPrice: form.originalPrice,
