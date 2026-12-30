@@ -18,10 +18,15 @@
         <el-table-column prop="status" label="状态" width="120">
           <template #default="{ row }">
             <el-tag :type="statusType(row.status)" size="small">{{
-              statusText(row.status)
+              reservationLabel(row)
             }}</el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="面交安排" min-width="180"
+          ><template #default="{ row }">{{
+            meetupText(row) || "—"
+          }}</template></el-table-column
+        >
         <el-table-column prop="createTime" label="创建时间" width="180" />
         <el-table-column prop="updateTime" label="更新时间" width="180" />
       </el-table>
@@ -51,21 +56,14 @@ const pageSize = 20;
 
 onMounted(() => fetchData());
 
-function statusText(s) {
-  return (
-    {
-      PENDING: "待付款",
-      PAID: "已付款",
-      COMPLETED: "已完成",
-      CANCELLED: "已取消",
-    }[s] || s
-  );
-}
+import { reservationLabel, meetupText } from "../reservations";
 function statusType(s) {
   return (
     {
       PENDING: "warning",
-      PAID: "primary",
+      ACCEPTED: "primary",
+      RECEIVED: "warning",
+      PAID: "warning",
       COMPLETED: "success",
       CANCELLED: "info",
     }[s] || "info"

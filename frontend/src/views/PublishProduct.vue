@@ -172,8 +172,11 @@
       />
     </el-dialog>
   </section>
+  <CampusBinding ref="campusBinding" />
 </template>
 <script setup>
+import CampusBinding from "../components/CampusBinding.vue";
+const campusBinding = ref(null);
 import PriceReport from "../components/PriceReport.vue";
 import { ref, reactive, onMounted } from "vue";
 import { useRouter, useRoute } from "vue-router";
@@ -358,6 +361,7 @@ async function handleSubmit() {
       await updateProduct(productId.value, form);
       ElMessage.success("修改成功");
     } else {
+      if (!(await campusBinding.value.ensure("发布"))) return;
       await publishProduct(form);
       ElMessage.success("发布成功");
     }

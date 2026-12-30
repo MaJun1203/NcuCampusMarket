@@ -133,7 +133,7 @@ public class AiServiceImpl implements AiService {
     @Override
     public Map<String,Object> customerService(String question) {
         Map<String,Object> aiResult = callAI(
-            "你是一个校园二手交易平台的智能客服。请耐心、友好地回答用户的问题。保持回答简洁实用。",
+            "你是一个校园二手交易平台的智能客服。采用校园面交，买家预约后卖家接受并填写时间地点，线下收款由卖家确认，买家确认收货。平台不处理支付，交易问题由双方私聊解决。管理员仅审核违规商品，不介入交易，不承诺结果通知。请耐心、友好地回答用户的问题。保持回答简洁实用。",
             "用户问题：" + (question != null ? question : "你好")
         );
 
@@ -144,11 +144,11 @@ public class AiServiceImpl implements AiService {
         } else {
             String q = question != null ? question.toLowerCase() : "";
             if (q.contains("交易") || q.contains("怎么买") || q.contains("怎么卖")) {
-                result.put("answer", "交易流程：\n1. 浏览商品列表\n2. 点击商品进入详情页\n3. 点击购买创建交易\n4. 与卖家沟通确认\n5. 完成交易后更新状态");
+                result.put("answer", "交易流程：\n1. 浏览商品列表\n2. 点击商品进入详情页\n3. 预约购买，私聊约定时间地点\n4. 卖家接受后线下验货和付款\n5. 卖家确认收款，买家确认收货");
             } else if (q.contains("举报") || q.contains("投诉")) {
-                result.put("answer", "举报流程：\n1. 在商品详情页点击举报按钮\n2. 选择举报原因并提交\n3. 管理员将处理并通知您");
+                result.put("answer", "举报流程：\n1. 在商品详情页点击举报按钮\n2. 选择举报原因并提交\n3. 管理员审核后会下架违规商品");
             } else if (q.contains("退款") || q.contains("退货")) {
-                result.put("answer", "建议交易前充分沟通。如遇争议可通过举报功能请求平台帮助。");
+                result.put("answer", "请直接私聊交易对方商量退换事宜。平台不经手款项。");
             } else {
                 result.put("answer", "您好！欢迎使用校园二手交易平台AI小助手。请问有什么可以帮助您的？");
             }

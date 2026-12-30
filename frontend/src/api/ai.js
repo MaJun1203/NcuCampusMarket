@@ -4,3 +4,4 @@ export const optimizeDescription = (params) => request.post("/ai/optimize-descri
 export const getPriceSuggestion = (params) => request.post("/ai/price-suggestion", null, { params });
 export const customerService = (question) => request.post("/ai/customer-service", null, { params: { question } });
 export const riskCheck = (params) => request.post("/ai/risk-check", null, { params });
+export const getXianyuQuotes = (query) => request.post("/ai/xianyu", new URLSearchParams({ query }));

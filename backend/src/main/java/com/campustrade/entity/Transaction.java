@@ -11,6 +11,12 @@ public class Transaction {
     private Long sellerId;
     private Long buyerId;
     private String status;
+    private Long reservationDeadline;
+    private String cancelReason;
+    private Long meetupAt;
+    private String meetupPlace;
+    @TableField(exist = false)
+    private Long serverTime;
     private java.math.BigDecimal productPrice;
     private String productTitle;
     private String productImages;

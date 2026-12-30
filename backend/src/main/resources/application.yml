@@ -5,6 +5,19 @@ file:
   upload-dir: ${FILE_UPLOAD_DIR:./uploads}
 
 spring:
+  config:
+    import: optional:file:.env[.properties],optional:file:backend/.env[.properties]
+  mail:
+    properties:
+      mail.smtp:
+        auth: true
+        ssl.enable: ${CAMPUS_MAIL_SSL:false}
+        ssl.checkserveridentity: true
+        starttls.enable: ${CAMPUS_MAIL_STARTTLS:true}
+        starttls.required: ${CAMPUS_MAIL_STARTTLS:true}
+        connectiontimeout: 4000
+        timeout: 6000
+        writetimeout: 6000
   datasource:
     url: ${DB_URL:jdbc:mysql://localhost:3306/campus_trade?useUnicode=true&characterEncoding=utf-8&serverTimezone=Asia/Shanghai}
     username: ${DB_USERNAME:root}

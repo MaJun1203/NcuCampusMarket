@@ -42,6 +42,17 @@
           <el-icon size="21"><Search /></el-icon>
         </button>
         <template v-if="userStore.isLoggedIn">
+          <router-link
+            v-if="reservations"
+            to="/my/transactions"
+            class="msg-btn"
+            title="待处理预约"
+            aria-label="待处理预约"
+          >
+            <el-badge :value="reservations" :max="99"
+              ><el-icon :size="21"><Calendar /></el-icon
+            ></el-badge>
+          </router-link>
           <!-- 消息通知 -->
           <router-link to="/messages" class="msg-btn" title="消息中心">
             <el-badge
@@ -139,16 +150,19 @@ watch(
   },
   { immediate: true },
 );
+const reservations = ref(0);
 const unreadCount = ref(0);
 let pollTimer = null;
 
 async function fetchUnread() {
   if (!userStore.isLoggedIn) {
+    reservations.value = 0;
     unreadCount.value = 0;
     return;
   }
   try {
     const res = await getUnreadCount();
+    reservations.value = res.data?.reservations || 0;
     unreadCount.value = res.data?.total || 0;
   } catch (e) {
     /* ignore */

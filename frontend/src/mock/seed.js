@@ -97,7 +97,7 @@ export function seed() {
       sellerId: products[15 + i].userId,
       buyerId: i === 2 ? 3 : 1,
       status,
-      createTime: time(i + 1),
+      createTime: time(i === 0 ? 0 : i + 1),
       updateTime: time(i),
     }),
   );

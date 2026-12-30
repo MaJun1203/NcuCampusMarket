@@ -62,9 +62,13 @@
         <el-table-column label="操作" width="200">
           <template #default="{ row }">
             <el-button size="small" type="warning" @click="toggleStatus(row)">{{
-              row.status === "SELLING" ? "下架" : "上架"
+              row.status === "BLOCKED" ? "解除下架" : "违规下架"
             }}</el-button>
-            <el-button size="small" type="danger" @click="handleDelete(row)"
+            <el-button
+              :disabled="['RESERVED', 'BLOCKED'].includes(row.status)"
+              size="small"
+              type="danger"
+              @click="handleDelete(row)"
               >删除</el-button
             >
           </template>
@@ -99,11 +103,25 @@ const keyword = ref("");
 onMounted(() => fetchData());
 
 function statusText(s) {
-  return { SELLING: "出售中", SOLD: "已售出", TAKEN_DOWN: "已下架" }[s] || s;
+  return (
+    {
+      RESERVED: "已预约",
+      SELLING: "出售中",
+      SOLD: "已售出",
+      TAKEN_DOWN: "已下架",
+      BLOCKED: "违规下架",
+    }[s] || s
+  );
 }
 function statusType(s) {
   return (
-    { SELLING: "success", SOLD: "info", TAKEN_DOWN: "danger" }[s] || "info"
+    {
+      RESERVED: "warning",
+      SELLING: "success",
+      SOLD: "info",
+      TAKEN_DOWN: "info",
+      BLOCKED: "danger",
+    }[s] || "info"
   );
 }
 
@@ -126,10 +144,12 @@ async function fetchData() {
 }
 
 async function toggleStatus(row) {
-  const newStatus = row.status === "SELLING" ? "TAKEN_DOWN" : "SELLING";
+  const newStatus = row.status === "BLOCKED" ? "UNBLOCK" : "BLOCKED";
   try {
     await ElMessageBox.confirm(
-      newStatus === "TAKEN_DOWN" ? "确定下架该商品？" : "确定重新上架该商品？",
+      newStatus === "BLOCKED"
+        ? "确认违规并下架该商品？卖家将无法自行恢复。"
+        : "确认解除下架？商品将保持下架，卖家可自行重新上架。",
       "提示",
     );
     await request.put(

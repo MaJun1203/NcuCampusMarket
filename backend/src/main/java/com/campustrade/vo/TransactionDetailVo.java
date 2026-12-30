@@ -11,6 +11,11 @@ public class TransactionDetailVo {
     private Long sellerId;
     private Long buyerId;
     private String status;
+    private Long reservationDeadline;
+    private String cancelReason;
+    private Long meetupAt;
+    private String meetupPlace;
+    private Long serverTime;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;
 

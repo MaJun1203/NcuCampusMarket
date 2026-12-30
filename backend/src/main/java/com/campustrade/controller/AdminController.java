@@ -115,9 +115,11 @@ public class AdminController {
         return Result.success();
     }
 
+    @org.springframework.transaction.annotation.Transactional
     @DeleteMapping("/products/{id}")
     public Result<?> deleteProduct(@PathVariable Long id) {
-        if (productMapper.selectById(id) == null) return Result.error(404, "商品不存在");
+        if (productMapper.lockStatus(id) == null) return Result.error(404, "商品不存在");
+        if (transactionMapper.openOrders(id) > 0) return Result.error(409, "商品有进行中的交易");
         productMapper.deleteById(id);
         return Result.success();
     }
@@ -161,12 +163,17 @@ public class AdminController {
         return Result.success(reportMapper.selectPage(p, wrapper));
     }
 
+    @org.springframework.transaction.annotation.Transactional
     @PutMapping("/reports/{id}/status")
     public Result<?> processReport(@PathVariable Long id, @RequestParam String status) {
         Report report = reportMapper.selectById(id);
         if (report == null) return Result.error(404, "举报不存在");
-        report.setStatus(status);
-        reportMapper.updateById(report);
+        if (!"RESOLVED".equals(status) && !"DISMISSED".equals(status))
+            return Result.error(400, "无效的举报处理结果");
+        var update = new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Report>()
+                .eq(Report::getId, id).eq(Report::getStatus, "PENDING").set(Report::getStatus, status);
+        if (reportMapper.update(null, update) != 1) return Result.error(409, "该举报已处理");
+        if ("RESOLVED".equals(status)) productService.moderateStatus(report.getProductId(), "BLOCKED");
         return Result.success();
     }
 

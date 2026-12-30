@@ -9,7 +9,13 @@
           loading="lazy"
         /><el-icon v-else size="44"><Picture /></el-icon>
         <span v-if="item.status && item.status !== 'SELLING'">{{
-          item.status === "SOLD" ? "已售出" : "已下架"
+          item.status === "BLOCKED"
+            ? "违规下架"
+            : item.status === "RESERVED"
+              ? "已预约"
+              : item.status === "SOLD"
+                ? "已售出"
+                : "已下架"
         }}</span>
       </div>
       <div class="listing-info">

@@ -39,7 +39,13 @@
         <el-form-item label="昵称">
           <el-input v-model="profileForm.nickname" />
         </el-form-item>
-        <el-form-item label="邮箱">
+        <el-form-item label="校园邮箱">
+          <el-tag v-if="userStore.userInfo?.campusVerified" type="success"
+            >已认证 · 南昌大学</el-tag
+          >
+          <span v-else class="muted">首次发布或购买时验证并绑定</span>
+        </el-form-item>
+        <el-form-item label="联系邮箱">
           <el-input v-model="profileForm.email" />
         </el-form-item>
         <el-form-item label="手机号">
@@ -139,6 +145,7 @@ onMounted(async () => {
   try {
     const res = await getProfile();
     const data = res.data;
+    userStore.setUserInfo(data);
     profileForm.nickname = data.nickname || "";
     profileForm.email = data.email || "";
     profileForm.phone = data.phone || "";
@@ -146,9 +153,19 @@ onMounted(async () => {
 });
 
 async function saveProfile() {
+  profileForm.email = profileForm.email.trim().toLowerCase();
+  profileForm.phone = profileForm.phone.trim();
+  if (
+    (profileForm.phone || userStore.userInfo.phone) &&
+    !/^1[3-9][0-9]{9}$/.test(profileForm.phone)
+  )
+    return ElMessage.warning("手机号格式不正确");
   saving.value = true;
   try {
-    await updateProfile(profileForm);
+    await updateProfile({
+      ...profileForm,
+      phone: profileForm.phone || undefined,
+    });
     // 更新本地 store
     userStore.userInfo.nickname = profileForm.nickname;
     userStore.userInfo.email = profileForm.email;

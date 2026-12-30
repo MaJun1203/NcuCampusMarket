@@ -8,6 +8,13 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/ai")
 public class AiController {
+    @Autowired private com.campustrade.service.XianyuMarket xianyu;
+
+    @PostMapping("/xianyu")
+    public Result<com.campustrade.service.XianyuMarket.Report> xianyu(@RequestParam String query) {
+        return Result.success(xianyu.search(query));
+    }
+
     @Autowired private PriceSamples priceSamples;
     @Autowired private AiService aiService;
     @PostMapping("/generate-title")

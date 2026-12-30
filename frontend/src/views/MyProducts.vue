@@ -11,7 +11,16 @@
         ><p class="muted">
           {{ row.viewCount || 0 }} 次浏览 · {{ row.createTime?.slice(0, 10) }}
         </p>
-        <div class="actions">
+        <router-link
+          v-if="row.status === 'RESERVED'"
+          class="pill"
+          to="/my/transactions"
+          >处理预约</router-link
+        >
+        <p v-else-if="row.status === 'BLOCKED'" class="muted">
+          管理员已下架此商品
+        </p>
+        <div v-else class="actions">
           <el-button @click="$router.push('/publish?edit=' + row.id)"
             >编辑</el-button
           >
@@ -48,8 +57,11 @@
       @current-change="fetchData"
     />
   </section>
+  <CampusBinding ref="campusBinding" />
 </template>
 <script setup>
+import CampusBinding from "../components/CampusBinding.vue";
+const campusBinding = ref(null);
 import ListingCard from "../components/ListingCard.vue";
 import { ref, onMounted } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -77,6 +89,8 @@ async function fetchData() {
 
 async function changeStatus(id, status) {
   try {
+    if (status === "SELLING" && !(await campusBinding.value.ensure("上架")))
+      return;
     const msg = {
       SELLING: "确定要重新上架此商品吗？",
       SOLD: "确定要标记为已售出吗？",

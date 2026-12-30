@@ -19,7 +19,13 @@
           min-width="200"
           show-overflow-tooltip
         />
-        <el-table-column label="商品ID" prop="productId" width="100" />
+        <el-table-column label="商品" width="115"
+          ><template #default="{ row }"
+            ><router-link :to="'/product/' + row.productId"
+              >查看 #{{ row.productId }}</router-link
+            ></template
+          ></el-table-column
+        >
         <el-table-column label="用户ID" prop="userId" width="100" />
         <el-table-column prop="status" label="状态" width="100">
           <template #default="{ row }">
@@ -36,7 +42,7 @@
               size="small"
               type="success"
               @click="handleReport(row.id, 'RESOLVED')"
-              >通过</el-button
+              >确认并下架</el-button
             >
             <el-button
               v-if="row.status === 'PENDING'"
@@ -102,9 +108,11 @@ function reportStatusType(s) {
 
 async function handleReport(id, status) {
   try {
-    const title = status === "RESOLVED" ? "确认通过" : "确认驳回";
+    const title = status === "RESOLVED" ? "确认违规" : "确认驳回";
     const msg =
-      status === "RESOLVED" ? "确定要通过该举报吗？" : "确定要驳回该举报吗？";
+      status === "RESOLVED"
+        ? "确认违规并下架该商品？卖家将无法自行恢复。"
+        : "确定要驳回该举报吗？";
     await ElMessageBox.confirm(msg, title, {
       confirmButtonText: "确定",
       cancelButtonText: "取消",

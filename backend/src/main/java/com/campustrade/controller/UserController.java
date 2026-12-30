@@ -37,7 +37,7 @@ public class UserController {
     @GetMapping("/profile/public")
     public Result<PublicProfile> publicProfile(@RequestParam Long id) {
         var user = userService.getProfile(id);
-        return Result.success(new PublicProfile(id, user.getNickname(), user.getAvatar(), user.getCreateTime()));
+        return Result.success(new PublicProfile(id, user.getNickname(), user.getAvatar(), user.getCreateTime(), user.isCampusVerified()));
     }
 
     @PutMapping("/profile")

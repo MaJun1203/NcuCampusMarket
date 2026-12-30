@@ -4,6 +4,9 @@
       <span class="monogram">{{ seller.nickname?.[0] || "卖" }}</span>
       <div>
         <h2>{{ seller.nickname || seller.username }}</h2>
+        <el-tag v-if="seller.campusVerified" size="small" type="success"
+          >校园邮箱已认证</el-tag
+        >
         <p class="muted">{{ seller.createTime?.slice(0, 10) }} 加入校集</p>
       </div>
       <el-button
