@@ -22,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import com.campustrade.service.CampusEmail;
 import org.springframework.util.StringUtils;
 import java.util.stream.Collectors;
 @Service
@@ -29,11 +30,13 @@ public class ProductServiceImpl implements ProductService {
     @Autowired private ProductMapper productMapper;
     @Autowired private CategoryMapper categoryMapper;
     @Autowired private UserMapper userMapper;
+    @Autowired private CampusEmail campus;
     @Autowired private FavoriteMapper favoriteMapper;
     @Autowired
     private TransactionMapper transactionMapper;
     @Override
     public Long publish(Long userId, ProductPublishDto dto) {
+        campus.requireVerified(userId);
         Product product = new Product();
         BeanUtils.copyProperties(dto, product);
         product.setUserId(userId);
@@ -62,6 +65,10 @@ public class ProductServiceImpl implements ProductService {
     public ProductDetailVo getDetail(Long productId, Long currentUserId) {
         Product product = productMapper.selectById(productId);
         if (product == null) throw new RuntimeException("商品不存在");
+        if ("BLOCKED".equals(product.getStatus()) && !product.getUserId().equals(currentUserId)) {
+            User viewer = currentUserId == null ? null : userMapper.selectById(currentUserId);
+            if (viewer == null || !"ADMIN".equals(viewer.getRole())) throw new IllegalStateException("商品已被管理员下架");
+        }
         productMapper.recordView(productId);
         product.setViewCount(product.getViewCount() == null ? 1 : product.getViewCount() + 1);
         ProductDetailVo vo = new ProductDetailVo();
@@ -73,7 +80,7 @@ public class ProductServiceImpl implements ProductService {
         }
         User seller = userMapper.selectById(product.getUserId());
         if (seller != null) {
-            vo.setSeller(new PublicProfile(seller.getId(), seller.getNickname(), seller.getAvatar(), seller.getCreateTime()));
+            vo.setSeller(new PublicProfile(seller.getId(), seller.getNickname(), seller.getAvatar(), seller.getCreateTime(), campus.verified(seller.getId())));
         }
         if (currentUserId != null) {
             Long count = favoriteMapper.selectCount(new LambdaQueryWrapper<Favorite>()
@@ -174,17 +181,34 @@ public class ProductServiceImpl implements ProductService {
     public void updateStatus(Long userId, Long productId, String status) {
         Product product = editable(productId);
         if (!product.getUserId().equals(userId)) throw new RuntimeException("无权操作");
+        if ("SELLING".equals(status)) campus.requireVerified(userId);
         changeStatus(product, status);
     }
 
     @Override
     @Transactional
     public void moderateStatus(Long id, String status) {
-        changeStatus(editable(id), status);
+        String current = productMapper.lockStatus(id);
+        if (current == null) throw new IllegalArgumentException("商品不存在");
+        String next;
+        if ("BLOCKED".equals(status) || "TAKEN_DOWN".equals(status)) {
+            if ("BLOCKED".equals(current)) return;
+            next = "BLOCKED";
+        } else if ("UNBLOCK".equals(status) && "BLOCKED".equals(current)) {
+            if (transactionMapper.openOrders(id) > 0) throw new IllegalStateException("请等预约结束后再解除下架");
+            next = "TAKEN_DOWN";
+        } else {
+            throw new IllegalStateException("管理员只能下架违规商品或解除下架");
+        }
+        var update = new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Product>()
+                .eq(Product::getId, id).set(Product::getStatus, next);
+        if (productMapper.update(null, update) != 1) throw new IllegalStateException("下架状态更新失败");
     }
 
     private Product editable(Long id) {
-        if (productMapper.lockListing(id) == null) throw new IllegalArgumentException("商品不存在");
+        String status = productMapper.lockStatus(id);
+        if (status == null) throw new IllegalArgumentException("商品不存在");
+        if ("BLOCKED".equals(status)) throw new IllegalStateException("商品已被管理员下架");
         if (transactionMapper.openOrders(id) > 0) throw new IllegalStateException("商品有进行中的交易，暂不能修改");
         return productMapper.selectById(id);
     }

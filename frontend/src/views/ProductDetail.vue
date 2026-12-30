@@ -58,6 +58,12 @@
             }}</span>
             <div>
               <b>{{ product.seller.nickname || product.seller.username }}</b>
+              <el-tag
+                v-if="product.seller.campusVerified"
+                size="small"
+                type="success"
+                >校园邮箱已认证</el-tag
+              >
               <p class="muted">
                 {{
                   sellerStats?.count
@@ -71,13 +77,23 @@
             </div>
             <span>卖家主页 ›</span></router-link
           >
+          <p v-if="product.status === 'RESERVED'" class="eyebrow">
+            已预约 · 暂不可购买
+          </p>
           <p v-if="product.status === 'SOLD'" class="eyebrow">
             已出售 {{ product.buyerNickname }}
           </p>
           <p v-if="product.status === 'TAKEN_DOWN'">已下架</p>
-          <div class="actions detail-actions">
+          <p v-if="product.status === 'BLOCKED'">管理员已下架此商品</p>
+          <div v-else class="actions detail-actions">
             <router-link v-if="!userStore.isLoggedIn" class="pill" to="/login"
               >登录后交易</router-link
+            >
+            <router-link
+              v-else-if="own && product.status === 'RESERVED'"
+              to="/my/transactions"
+              class="pill"
+              >查看预约</router-link
             >
             <router-link
               v-else-if="own"
@@ -91,7 +107,7 @@
                 type="primary"
                 size="large"
                 @click="handleBuy"
-                >立即购买</el-button
+                >预约购买</el-button
               >
               <el-button size="large" @click="handleFavorite">{{
                 product.favorited ? "已收藏" : "收藏"
@@ -243,9 +259,11 @@
       </template>
     </el-dialog>
   </section>
+  <CampusBinding ref="campusBinding" />
 </template>
-
 <script setup>
+import CampusBinding from "../components/CampusBinding.vue";
+const campusBinding = ref(null);
 import PriceReport from "../components/PriceReport.vue";
 import { ref, onMounted, computed } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -365,15 +383,26 @@ async function handleDeleteMessage(msgId) {
 
 async function handleBuy() {
   try {
-    await ElMessageBox.confirm("确定要购买此商品吗？", "确认购买", {
-      confirmButtonText: "确定",
-      cancelButtonText: "取消",
-    });
-    const res = await createTransaction(route.params.id);
-    ElMessage.success("购买成功，请在交易列表中查看");
+    const target = route.params.id;
+    if (
+      !(await campusBinding.value.ensure("购买")) ||
+      target !== route.params.id
+    )
+      return;
+    await ElMessageBox.confirm(
+      "预约后商品将为你保留，请私聊卖家约好时间和地点。卖家未在时限内接受，预约将自动取消。请当面验货，线下付款。",
+      "确认预约",
+      {
+        confirmButtonText: "确定",
+        cancelButtonText: "取消",
+      },
+    );
+    if (target !== route.params.id) return;
+    await createTransaction(target);
+    ElMessage.success("预约已提交，请在「我的交易」联系卖家");
     await loadProduct();
   } catch (e) {
-    if (e !== "cancel") ElMessage.error(e?.message || "购买失败");
+    if (e !== "cancel") ElMessage.error(e?.message || "预约失败");
   }
 }
 

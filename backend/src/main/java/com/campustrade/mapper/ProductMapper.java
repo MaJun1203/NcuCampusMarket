@@ -8,18 +8,21 @@ import java.util.List;
 import java.util.Map;
 
 public interface ProductMapper extends BaseMapper<Product> {
-    @Update("UPDATE product SET status='SOLD',update_time=CURRENT_TIMESTAMP " +
+    @Update("UPDATE product SET status='RESERVED',update_time=CURRENT_TIMESTAMP " +
             "WHERE id=#{id} AND status='SELLING' AND user_id != #{buyer} AND price > 0")
     int reserve(@Param("id") Long id, @Param("buyer") Long buyer);
 
-    @Update("UPDATE product SET status='SELLING',update_time=CURRENT_TIMESTAMP WHERE id=#{id} AND status='SOLD'")
+    @Update("UPDATE product SET status='SELLING',update_time=CURRENT_TIMESTAMP WHERE id=#{id} AND status='RESERVED'")
     int release(Long id);
+
+    @Update("UPDATE product SET status='SOLD',update_time=CURRENT_TIMESTAMP WHERE id=#{id} AND status='RESERVED'")
+    int completeSale(Long id);
 
     @Update("UPDATE product SET view_count=COALESCE(view_count,0)+1, update_time=update_time WHERE id=#{id}")
     int recordView(Long id);
 
-    @Select("SELECT id FROM product WHERE id=#{id} FOR UPDATE")
-    Long lockListing(Long id);
+    @Select("SELECT status FROM product WHERE id=#{id} FOR UPDATE")
+    String lockStatus(Long id);
 
     @Select("""
         SELECT state, price FROM (

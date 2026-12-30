@@ -66,20 +66,11 @@
           fixed="right"
           v-if="currentDetailApi && currentDetailApi.includes('reports')"
         >
-          <template #default="{ row }">
-            <el-button
-              size="small"
-              type="success"
-              @click="processReport(row.id, 'RESOLVED')"
-              >已处理</el-button
-            >
-            <el-button
-              size="small"
-              type="danger"
-              @click="processReport(row.id, 'DISMISSED')"
-              >驳回</el-button
-            >
-          </template>
+          <template #default
+            ><router-link to="/admin/reports"
+              >前往举报管理</router-link
+            ></template
+          >
         </el-table-column>
         <el-table-column
           v-for="col in detailColumns"
@@ -118,7 +109,6 @@ import {
   Coin,
   WarningFilled,
 } from "@element-plus/icons-vue";
-import { ElMessage } from "element-plus";
 import request from "../api/request";
 
 // Stat cards
@@ -170,17 +160,6 @@ const detailColumns = ref([]);
 const pageSize = 15;
 const currentDetailApi = ref("");
 const searchKeyword = ref("");
-
-async function processReport(id, status) {
-  try {
-    await request.put("admin/reports/" + id + "/status", null, {
-      params: { status },
-    });
-    ElMessage.success("操作成功");
-    loadDetailData();
-    refresh();
-  } catch (e) {}
-}
 
 function searchDetail() {
   detailPage.value = 1;

@@ -7,14 +7,24 @@ CREATE TABLE IF NOT EXISTS user (
     username VARCHAR(50) NOT NULL UNIQUE,
     password VARCHAR(255) NOT NULL,
     nickname VARCHAR(50),
-    email VARCHAR(100),
+    email VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci,
     phone VARCHAR(20),
+    UNIQUE KEY uq_user_phone (phone),
+    UNIQUE KEY uq_user_email (email),
     avatar VARCHAR(500),
     role VARCHAR(20) DEFAULT 'USER' COMMENT 'USER: 普通用户, ADMIN: 管理员',
     status INT DEFAULT 1 COMMENT '1: 正常, 0: 禁用',
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP,
     update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='用户表';
+
+-- Existing accounts start unverified. Never copy the editable contact email.
+CREATE TABLE IF NOT EXISTS campus_email_binding (
+    user_id BIGINT PRIMARY KEY,
+    email VARCHAR(100) CHARACTER SET ascii COLLATE ascii_general_ci NOT NULL UNIQUE,
+    verified_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES `user`(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 -- 分类表
 CREATE TABLE IF NOT EXISTS category (
@@ -36,7 +46,7 @@ CREATE TABLE IF NOT EXISTS product (
     original_price DECIMAL(10,2),
     `condition` VARCHAR(50) COMMENT '成色: 全新/几乎全新/轻微使用痕迹/明显使用痕迹/其他',
     images VARCHAR(2000) COMMENT '图片URL,逗号分隔',
-    status VARCHAR(20) DEFAULT 'SELLING' COMMENT 'SELLING: 出售中, SOLD: 已售出, TAKEN_DOWN: 已下架',
+    status VARCHAR(20) DEFAULT 'SELLING' COMMENT 'SELLING: 出售中, RESERVED: 已预约, SOLD: 已售出, TAKEN_DOWN: 已下架, BLOCKED: 违规下架',
     view_count INT DEFAULT 0,
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP,
     update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -73,14 +83,19 @@ CREATE TABLE IF NOT EXISTS transaction (
     product_id BIGINT NOT NULL,
     seller_id BIGINT NOT NULL,
     buyer_id BIGINT NOT NULL,
-    status VARCHAR(20) DEFAULT 'PENDING' COMMENT 'PENDING: 待沟通, PAID: 已付款, COMPLETED: 已完成, CANCELLED: 已取消',
+    status VARCHAR(20) DEFAULT 'PENDING' COMMENT 'PENDING 待卖家确认，ACCEPTED 待面交，RECEIVED 待收货，PAID 旧订单，COMPLETED 已完成，CANCELLED 已取消',
     product_price DECIMAL(10,2) NULL,
     product_title VARCHAR(200) NULL,
     product_images VARCHAR(2000) NULL,
     product_condition VARCHAR(50) NULL,
     product_category_id BIGINT NULL,
-    active_product_id BIGINT GENERATED ALWAYS AS (CASE WHEN status IN ('PENDING','PAID') THEN product_id ELSE NULL END) STORED,
+    active_product_id BIGINT GENERATED ALWAYS AS (CASE WHEN status IN ('PENDING','ACCEPTED','RECEIVED','PAID') THEN product_id ELSE NULL END) STORED,
     UNIQUE KEY uq_active_product (active_product_id),
+    reservation_deadline BIGINT NULL COMMENT '预约确认截止时间，Unix 秒',
+    cancel_reason VARCHAR(20) NULL,
+    meetup_at BIGINT NULL,
+    meetup_place VARCHAR(120) NULL,
+    INDEX ix_tx_deadline (status, reservation_deadline, id),
     INDEX ix_tx_product_status (product_id,status),
     create_time DATETIME DEFAULT CURRENT_TIMESTAMP,
     update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

@@ -26,6 +26,7 @@ import java.util.Map;
 @RequestMapping("/api/chat")
 public class ChatController {
 
+    @Autowired private com.campustrade.mapper.TransactionMapper transactionMapper;
     @Autowired private ConversationMapper conversationMapper;
     @Autowired private ChatMessageMapper chatMessageMapper;
     @Autowired private UserMapper userMapper;
@@ -38,10 +39,19 @@ public class ChatController {
 
         Long sellerId = body.get("sellerId");
         Long productId = body.get("productId");
+        Long buyerId = userId;
+        if (body.get("transactionId") != null) {
+            var order = transactionMapper.selectById(body.get("transactionId"));
+            if (order == null || !(userId.equals(order.getBuyerId()) || userId.equals(order.getSellerId())))
+                return Result.error(403, "无权联系该预约的交易方");
+            buyerId = order.getBuyerId();
+            sellerId = order.getSellerId();
+            productId = order.getProductId();
+        }
         if (sellerId == null || productId == null) {
             return Result.error(400, "缺少卖家或商品信息");
         }
-        if (sellerId.equals(userId)) {
+        if (sellerId.equals(buyerId)) {
             return Result.error(400, "不能与自己发起对话");
         }
 
@@ -52,16 +62,16 @@ public class ChatController {
         }
 
         Conversation exist = conversationMapper.selectOne(new LambdaQueryWrapper<Conversation>()
-            .eq(Conversation::getBuyerId, userId).eq(Conversation::getSellerId, sellerId)
+            .eq(Conversation::getBuyerId, buyerId).eq(Conversation::getSellerId, sellerId)
             .eq(Conversation::getProductId, productId));
         if (exist == null) {
             exist = conversationMapper.selectOne(new LambdaQueryWrapper<Conversation>()
-                .eq(Conversation::getBuyerId, sellerId).eq(Conversation::getSellerId, userId)
+                .eq(Conversation::getBuyerId, sellerId).eq(Conversation::getSellerId, buyerId)
                 .eq(Conversation::getProductId, productId));
         }
         if (exist == null) {
             exist = new Conversation();
-            exist.setBuyerId(userId);
+            exist.setBuyerId(buyerId);
             exist.setSellerId(sellerId);
             exist.setProductId(productId);
             exist.setBuyerUnread(0);
@@ -191,6 +201,7 @@ public class ChatController {
         }
         Map<String,Integer> data = new HashMap<>();
         data.put("total", total);
+        data.put("reservations",transactionMapper.reminders(userId));
         return Result.success(data);
     }
 

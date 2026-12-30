@@ -17,7 +17,12 @@
       <div class="order-copy">
         <p class="eyebrow">
           {{ row.sellerId === userId ? "我卖出的" : "我买到的" }} ·
-          {{ txStatusText(row.status) }}
+          {{ reservationLabel(row) }}
+        </p>
+        <p v-if="row.meetupAt" class="meet">{{ meetupText(row) }}</p>
+        <p v-if="reminder(row)" class="countdown">{{ reminder(row) }}</p>
+        <p v-if="row.status === 'PENDING'" class="countdown">
+          {{ countdown(row) }}
         </p>
         <h3>{{ row.productTitle || "商品 #" + row.productId }}</h3>
         <p class="muted">订单 #{{ row.id }} · {{ row.createTime }}</p>
@@ -27,23 +32,40 @@
       }}</strong>
       <div class="actions">
         <el-button @click="showDetail(row)">查看详情</el-button>
+        <template v-if="row.status === 'PENDING' && remaining(row) > 0">
+          <template v-if="row.sellerId === userId">
+            <el-button type="primary" @click="openMeetup(row)"
+              >接受预约</el-button
+            >
+            <el-button
+              text
+              @click="updateStatus(row.id, 'CANCELLED', '确定拒绝这次预约？')"
+              >拒绝预约</el-button
+            >
+          </template>
+          <el-button v-else text @click="updateStatus(row.id, 'CANCELLED')"
+            >取消预约</el-button
+          >
+        </template>
         <el-button
-          v-if="row.buyerId === userId && row.status === 'PENDING'"
+          v-if="
+            row.sellerId === userId && ['ACCEPTED', 'PAID'].includes(row.status)
+          "
           type="primary"
-          @click="updateStatus(row.id, 'PAID')"
-          >标记付款</el-button
+          @click="updateStatus(row.id, 'RECEIVED')"
+          >确认收款</el-button
         >
         <el-button
-          v-if="row.buyerId === userId && row.status === 'PAID'"
+          v-if="row.status === 'ACCEPTED'"
+          text
+          @click="updateStatus(row.id, 'CANCELLED')"
+          >取消预约</el-button
+        >
+        <el-button
+          v-if="row.buyerId === userId && row.status === 'RECEIVED'"
           type="primary"
           @click="updateStatus(row.id, 'COMPLETED')"
           >确认收货</el-button
-        >
-        <el-button
-          v-if="row.status === 'PENDING'"
-          text
-          @click="updateStatus(row.id, 'CANCELLED')"
-          >取消交易</el-button
         >
       </div>
     </article>
@@ -56,12 +78,56 @@
       v-model:current-page="currentPage"
       @current-change="fetchData"
     />
-    <el-dialog v-model="detailVisible" title="交易详情" width="550px">
+    <el-dialog
+      v-model="meeting"
+      title="接受预约"
+      width="min(420px,92vw)"
+      append-to-body
+    >
+      <p class="muted">
+        请先通过私聊与买家约好时间地点，选择方便双方验货的公共场所。
+      </p>
+      <el-form label-position="top" class="arrangement">
+        <el-form-item label="面交时间"
+          ><input type="datetime-local" v-model="slot" aria-label="面交时间"
+        /></el-form-item>
+        <el-form-item label="校区"
+          ><el-select
+            v-model="campus"
+            filterable
+            allow-create
+            default-first-option
+            placeholder="选择或输入校区"
+            ><el-option
+              v-for="c in ['前湖校区', '青山湖校区', '东湖校区']"
+              :value="c"
+              :key="c" /></el-select
+        ></el-form-item>
+        <el-form-item label="具体地点"
+          ><el-input
+            v-model="place"
+            maxlength="80"
+            placeholder="例如 图书馆正门"
+        /></el-form-item>
+      </el-form>
+      <template #footer
+        ><el-button @click="meeting = false">暂不接受</el-button
+        ><el-button type="primary" :loading="saving" @click="accept"
+          >确认安排</el-button
+        ></template
+      >
+    </el-dialog>
+    <el-dialog v-model="detailVisible" title="交易详情" width="min(550px,94vw)">
       <div v-if="detailLoading" class="muted">正在加载…</div>
       <div v-else-if="detail" class="receipt">
         <p class="eyebrow">
           订单 #{{ detail.id }} · {{ detail.myRole }} ·
-          {{ txStatusText(detail.status) }}
+          {{ reservationLabel(detail) }}
+        </p>
+        <p v-if="detail.meetupAt" class="meet">{{ meetupText(detail) }}</p>
+        <p v-if="reminder(detail)" class="countdown">{{ reminder(detail) }}</p>
+        <p v-if="detail.status === 'PENDING'" class="countdown">
+          {{ countdown(detail) }}
         </p>
         <p class="muted">{{ detail.createTime }}</p>
         <div class="person">
@@ -148,7 +214,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from "vue";
+import { ref, reactive, onMounted, onUnmounted } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { Loading } from "@element-plus/icons-vue";
 import { useRouter } from "vue-router";
@@ -159,6 +225,7 @@ import {
   getTransactionDetail,
   updateTransactionStatus,
 } from "../api/transaction";
+import { reservationLabel, meetupText } from "../reservations";
 import { createRating, updateRating } from "../api/rating";
 
 const userStore = useUserStore();
@@ -181,48 +248,145 @@ const ratingForm = reactive({
   content: "",
 });
 
-onMounted(() => fetchData());
+const clock = ref(Date.now());
+let timer,
+  nextRefresh = 0,
+  refreshing = false;
+function timed(row) {
+  if (row.meetupAt)
+    row.localMeeting =
+      Date.now() +
+      (row.meetupAt - (row.serverTime ?? Date.now() / 1000)) * 1000;
+  if (row.status !== "PENDING") return row;
+  const now = Date.now();
+  return {
+    ...row,
+    localDeadline:
+      row.serverTime == null
+        ? row.reservationDeadline * 1000
+        : now + (row.reservationDeadline - row.serverTime) * 1000,
+  };
+}
+function remaining(row) {
+  return Math.max(0, Math.ceil((row.localDeadline - clock.value) / 1000));
+}
+function countdown(row) {
+  const seconds = remaining(row);
+  if (!seconds) return "确认时间已到，正在更新预约";
+  const pad = (n) => String(n).padStart(2, "0");
+  return (
+    "卖家确认剩余 " +
+    [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map(pad)
+      .join(":") +
+    " · 超时自动取消"
+  );
+}
+function reminder(row) {
+  if (row.status === "PAID")
+    return "旧订单由买家标记过付款，请卖家先核实实际到账。";
+  if (row.status === "RECEIVED")
+    return row.buyerId === userId
+      ? "卖家已确认收款，请在拿到商品后确认收货。"
+      : "已确认收款，等待买家确认收货。";
+  if (row.status === "ACCEPTED" && clock.value >= row.localMeeting)
+    return "已到面交时间，请联系对方并核对交接结果。";
+  return "";
+}
+let nextPoll = Date.now() + 30000;
+async function tick() {
+  clock.value = Date.now();
+  if (refreshing || loading.value || clock.value < nextRefresh) return;
+  const expired = (t) => t.status === "PENDING" && !remaining(t);
+  const opened = detailVisible.value && detail.value && expired(detail.value);
+  const poll = clock.value >= nextPoll && !document.hidden;
+  if (!poll && !opened && !transactions.value.some(expired)) return;
+  if (poll) nextPoll = clock.value + 30000;
+  nextRefresh = clock.value + 5000;
+  refreshing = true;
+  try {
+    await fetchData(true);
+    if (
+      (opened || poll) &&
+      detailVisible.value &&
+      detail.value &&
+      !showRatingDialog.value
+    ) {
+      const id = detail.value.id;
+      const { data } = await getTransactionDetail(id);
+      if (detail.value?.id === id) detail.value = timed(data);
+    }
+  } catch {
+  } finally {
+    refreshing = false;
+  }
+}
+onMounted(() => {
+  fetchData();
+  timer = setInterval(tick, 1000);
+});
+onUnmounted(() => clearInterval(timer));
 
-async function fetchData() {
-  loading.value = true;
+let requestVersion = 0;
+async function fetchData(silent = false) {
+  const version = ++requestVersion;
+  if (silent !== true) loading.value = true;
   try {
     const res = await getMyTransactions({ page: currentPage.value, pageSize });
-    transactions.value = res.data?.records || [];
+    if (version !== requestVersion) return;
+    clock.value = Date.now();
+    transactions.value = (res.data?.records || []).map(timed);
     total.value = res.data?.total || 0;
   } catch (e) {
   } finally {
-    loading.value = false;
+    if (version === requestVersion) loading.value = false;
   }
 }
 
-function txStatusText(s) {
-  return (
-    {
-      PENDING: "待付款",
-      PAID: "已付款",
-      COMPLETED: "已完成",
-      CANCELLED: "已取消",
-    }[s] || s
-  );
+const meeting = ref(false),
+  slot = ref(""),
+  campus = ref(""),
+  place = ref(""),
+  saving = ref(false);
+let meetingId;
+function openMeetup(row) {
+  meetingId = row.id;
+  slot.value = campus.value = place.value = "";
+  meeting.value = true;
 }
-function txStatusType(s) {
-  return (
-    {
-      PENDING: "warning",
-      PAID: "primary",
-      COMPLETED: "success",
-      CANCELLED: "info",
-    }[s] || "info"
-  );
+async function accept() {
+  const meetupAt = Math.floor(new Date(slot.value).getTime() / 1000);
+  if (
+    !Number.isFinite(meetupAt) ||
+    meetupAt <= Date.now() / 1000 ||
+    !campus.value.trim() ||
+    !place.value.trim()
+  )
+    return ElMessage.warning("请选择未来的面交时间并填写校区、地点");
+  const meetupPlace = campus.value.trim() + " · " + place.value.trim();
+  if (meetupPlace.length > 120) return ElMessage.warning("地点过长");
+  saving.value = true;
+  try {
+    await updateTransactionStatus(meetingId, "ACCEPTED", {
+      meetupAt,
+      meetupPlace,
+    });
+    meeting.value = false;
+    window.dispatchEvent(new Event("campus:read"));
+    ElMessage.success("预约已接受，面交安排已同步给买家");
+  } catch {
+  } finally {
+    saving.value = false;
+    await fetchData(true);
+  }
 }
-
 async function showDetail(row) {
   detail.value = null;
   detailVisible.value = true;
   detailLoading.value = true;
   try {
     const res = await getTransactionDetail(row.id);
-    detail.value = res.data;
+    detail.value = timed(res.data);
   } catch (e) {
     ElMessage.error("加载交易详情失败");
   } finally {
@@ -230,22 +394,26 @@ async function showDetail(row) {
   }
 }
 
-async function updateStatus(id, status) {
+async function updateStatus(id, status, message) {
   const messages = {
-    PAID: "确定要标记为已付款吗？",
+    RECEIVED:
+      "请先核对实际到账并完成当面交接。确认收款后将无法取消预约，是否继续？",
     COMPLETED: "确定要确认收货吗？",
-    CANCELLED: "确定要取消交易吗？",
+    CANCELLED: "确认双方尚未线下结算并取消这次预约？",
   };
   try {
     await ElMessageBox.confirm(
-      messages[status] || "确定执行此操作吗？",
+      message || messages[status] || "确定执行此操作吗？",
       "操作确认",
       { confirmButtonText: "确定", cancelButtonText: "取消" },
     );
     await updateTransactionStatus(id, status);
+    window.dispatchEvent(new Event("campus:read"));
     ElMessage.success("操作成功");
     await fetchData();
-  } catch (e) {}
+  } catch (e) {
+    if (e instanceof Error) await fetchData(true);
+  }
 }
 
 function openRating() {
@@ -301,18 +469,9 @@ async function submitRating() {
 
 async function contactSeller() {
   if (!detail.value) return;
-  const otherId =
-    detail.value.myRole === "卖家"
-      ? detail.value.buyerId
-      : detail.value.sellerId;
-  if (!otherId) {
-    ElMessage.error("无法获取对方信息");
-    return;
-  }
   try {
     const { data } = await getOrCreateConversation({
-      sellerId: otherId,
-      productId: detail.value.productId,
+      transactionId: detail.value.id,
     });
     router.push({ path: "/messages", query: { chat: data.conversationId } });
   } catch (e) {
@@ -322,3 +481,32 @@ async function contactSeller() {
   }
 }
 </script>
+<style scoped>
+.countdown {
+  color: #a44a12;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 6px 0;
+}
+.meet {
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  margin: 6px 0;
+  color: #235078;
+}
+.arrangement {
+  margin-top: 20px;
+}
+.arrangement input {
+  width: 100%;
+  border: 1px solid #d3d8df;
+  border-radius: 10px;
+  padding: 10px;
+  font: inherit;
+  background: white;
+  color: #1d1d1f;
+}
+.order .actions {
+  flex-wrap: wrap;
+}
+</style>

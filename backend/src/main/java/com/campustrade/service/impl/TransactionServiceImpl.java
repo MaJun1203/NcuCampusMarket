@@ -16,6 +16,7 @@ import com.campustrade.vo.TransactionDetailVo;
 import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import com.campustrade.service.CampusEmail;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
@@ -27,22 +28,32 @@ public class TransactionServiceImpl implements TransactionService {
     @Autowired private TransactionMapper transactionMapper;
     @Autowired private ProductMapper productMapper;
     @Autowired private UserMapper userMapper;
+    @Autowired private CampusEmail campus;
+    @org.springframework.beans.factory.annotation.Value("${RESERVATION_TIMEOUT_MINUTES:1440}")
+    private int reservationMinutes;
+
+    public static final class ReservationExpired extends IllegalStateException {
+        public ReservationExpired() { super("已超过预约确认时限，订单已自动取消"); }
+    }
     @Autowired private CategoryMapper categoryMapper;
     @Autowired private RatingMapper ratingMapper;
 
     @Override
     @Transactional
     public Long create(Long buyerId, Long productId) {
+        campus.requireVerified(buyerId);
         gate.enter(productId);
         // Conditional write acquires the row lock until order insertion commits.
         if (productMapper.reserve(productId, buyerId) != 1)
-            throw new IllegalStateException("商品已被购买、不可售或属于自己");
+            throw new IllegalStateException("商品已被预约、不可售或属于自己");
         Product product = productMapper.selectById(productId);
         Transaction tx = new Transaction();
         tx.setProductId(productId);
         tx.setSellerId(product.getUserId());
         tx.setBuyerId(buyerId);
         tx.setStatus("PENDING");
+        if (reservationMinutes < 1) throw new IllegalStateException("预约确认时限配置无效");
+        tx.setReservationDeadline(transactionMapper.nowSeconds() + 60L * reservationMinutes);
         tx.setProductPrice(product.getPrice());
         tx.setProductTitle(product.getTitle());
         tx.setProductCondition(product.getCondition());
@@ -53,39 +64,83 @@ public class TransactionServiceImpl implements TransactionService {
     }
 
     @Override
-    @Transactional
-    public void updateStatus(Long userId, Long transactionId, String status) {
+    @Transactional(noRollbackFor = ReservationExpired.class)
+    public void updateStatus(Long userId, Long id, String status) {
+        updateStatus(userId, id, status, null, null);
+    }
+
+    @Override
+    // A late reservation response returns a conflict after committing the timeout cancellation.
+    @Transactional(noRollbackFor = ReservationExpired.class)
+    public void updateStatus(Long userId, Long transactionId, String status, Long meetupAt, String meetupPlace) {
         Transaction tx = transactionMapper.selectById(transactionId);
         if (tx == null) throw new IllegalArgumentException("交易不存在");
         boolean buyer = tx.getBuyerId().equals(userId);
         boolean seller = tx.getSellerId().equals(userId);
-        String expected = switch (status) {
-            case "CANCELLED" -> buyer || seller ? "PENDING" : null;
-            case "PAID" -> buyer ? "PENDING" : null;
-            case "COMPLETED" -> buyer ? "PAID" : null;
-            default -> null;
+        if (!buyer && !seller) throw new IllegalArgumentException("无权操作该预约");
+        String expected = tx.getStatus();
+        boolean pending = "PENDING".equals(expected);
+        boolean accepted = "ACCEPTED".equals(expected);
+        boolean allowed = switch (status) {
+            case "ACCEPTED" -> seller && pending;
+            case "RECEIVED" -> seller && (accepted || "PAID".equals(expected));
+            case "COMPLETED" -> buyer && "RECEIVED".equals(expected);
+            case "CANCELLED" -> pending || accepted;
+            default -> false;
         };
-        if (expected == null) throw new IllegalArgumentException("无权执行该交易操作");
-        // Always lock product before order, including cancellation.
-        productMapper.lockListing(tx.getProductId());
+        if (!allowed) throw new IllegalStateException("当前状态或身份不允许此操作，请刷新预约");
+        boolean blocked = "BLOCKED".equals(productMapper.lockStatus(tx.getProductId()));
         var change = new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Transaction>()
                 .eq(Transaction::getId, transactionId).eq(Transaction::getStatus, expected)
                 .set(Transaction::getStatus, status).setSql("update_time=CURRENT_TIMESTAMP");
-        if (transactionMapper.update(null, change) != 1)
+        if (pending) change.apply("reservation_deadline > UNIX_TIMESTAMP()");
+        if ("ACCEPTED".equals(status)) {
+            if (meetupAt == null || meetupAt <= transactionMapper.nowSeconds() || meetupAt > 253402300799L
+                    || meetupPlace == null || meetupPlace.isBlank() || meetupPlace.length() > 120)
+                throw new IllegalArgumentException("请填写未来的面交时间和有效地点");
+            change.set(Transaction::getMeetupAt, meetupAt).set(Transaction::getMeetupPlace, meetupPlace.strip());
+        }
+        if ("CANCELLED".equals(status))
+            change.set(Transaction::getCancelReason, seller && pending ? "REJECTED" : "MANUAL");
+        if (transactionMapper.update(null, change) != 1) {
+            if ("PENDING".equals(expected) && expireLocked(tx, blocked)) throw new ReservationExpired();
             throw new IllegalStateException("交易状态已变化，请刷新");
+        }
+        if (blocked) return; // 预约可以结束，但不能覆盖管理员下架状态。
+        if ("COMPLETED".equals(status) && productMapper.completeSale(tx.getProductId()) != 1)
+            throw new IllegalStateException("商品状态异常，未能完成交易");
         if ("CANCELLED".equals(status) && productMapper.release(tx.getProductId()) != 1)
             throw new IllegalStateException("商品状态异常，取消失败");
     }
 
     @Override
+    @Transactional
+    public boolean cancelExpired(Long id) {
+        var tx = transactionMapper.selectById(id);
+        if (tx == null || !"PENDING".equals(tx.getStatus())) return false;
+        boolean blocked = "BLOCKED".equals(productMapper.lockStatus(tx.getProductId()));
+        return expireLocked(tx, blocked);
+    }
+
+    private boolean expireLocked(Transaction tx, boolean blocked) {
+        if (transactionMapper.expire(tx.getId()) != 1) return false;
+        if (!blocked && productMapper.release(tx.getProductId()) != 1)
+            throw new IllegalStateException("商品状态异常，超时取消已回滚");
+        return true;
+    }
+
+    @Override
     public IPage<Transaction> getMyTransactions(Long userId, int page, int pageSize) {
         Page<Transaction> p = new Page<>(page, pageSize);
-        return transactionMapper.selectPage(p,
+        var result = transactionMapper.selectPage(p,
             new LambdaQueryWrapper<Transaction>()
                 .eq(Transaction::getBuyerId, userId)
                 .or()
                 .eq(Transaction::getSellerId, userId)
                 .orderByDesc(Transaction::getCreateTime));
+        long now = transactionMapper.nowSeconds();
+        result.getRecords().forEach(row -> row.setServerTime(now));
+        return result;
     }
 
     @Override
@@ -103,6 +158,7 @@ public class TransactionServiceImpl implements TransactionService {
 
         TransactionDetailVo vo = new TransactionDetailVo();
         BeanUtils.copyProperties(t, vo);
+        vo.setServerTime(transactionMapper.nowSeconds());
 
         // Determine role
         if (t.getBuyerId().equals(currentUserId)) {

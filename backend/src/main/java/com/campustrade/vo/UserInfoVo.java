@@ -7,6 +7,7 @@ public class UserInfoVo {
     private String username;
     private String nickname;
     private String email;
+    private boolean campusVerified;
     private String phone;
     private String avatar;
     private String role;

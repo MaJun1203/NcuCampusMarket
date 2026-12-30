@@ -16,10 +16,13 @@ public class TransactionController {
         Long userId = (Long) auth.getPrincipal();
         return Result.success(transactionService.create(userId, productId));
     }
+    public record Meetup(Long meetupAt, String meetupPlace) {}
+
     @PutMapping("/{id}/status")
-    public Result<?> updateStatus(Authentication auth, @PathVariable Long id, @RequestParam String status) {
+    public Result<?> updateStatus(Authentication auth, @PathVariable Long id, @RequestParam String status, @RequestBody(required=false) Meetup meetup) {
         Long userId = (Long) auth.getPrincipal();
-        transactionService.updateStatus(userId, id, status);
+        transactionService.updateStatus(userId, id, status, meetup == null ? null : meetup.meetupAt(),
+                meetup == null ? null : meetup.meetupPlace());
         return Result.success();
     }
     @GetMapping("/list")

@@ -33,6 +33,14 @@
     <p v-if="data.samples?.externalUnavailable" class="notice">
       未能读取外部行情文件。
     </p>
+    <XianyuQuotes
+      :key="title"
+      :title="title"
+      :campus="report.groups[0]?.median"
+      :base="report.price"
+      :adopt="adopt"
+      @adopt="$emit('adopt', $event)"
+    />
     <template v-if="!report.automatic">
       <div class="line manual">
         <b>补充同款标价</b>
@@ -48,7 +56,7 @@
         >
       </div>
       <p class="caption">
-        选同型号、同成色的不同商品，价格用空格分隔。仅本次计算，不会自动读取闲鱼。
+        选同型号、同成色的不同商品，价格用空格分隔。仅用于本次计算。
       </p>
       <el-input
         v-model="text"
@@ -74,6 +82,7 @@
   </section>
 </template>
 <script setup>
+import XianyuQuotes from "./XianyuQuotes.vue";
 import { computed, ref } from "vue";
 import { demo } from "../session";
 import { estimate, parsePrices, money } from "../valuation";

@@ -2,6 +2,30 @@ import { dataKey, tokenKey } from "../session";
 import { seed, time } from "./seed";
 import { imageUrl, imageKeys, compress } from "./images";
 
+import { expireOrders, nowSeconds, reservationWindow } from "./orderExpiry";
+
+let wakeup;
+function scheduleExpiry(db) {
+  clearTimeout(wakeup);
+  const deadlines = db.transactions
+    .filter(
+      (t) => t.status === "PENDING" && t.reservationDeadline > nowSeconds(),
+    )
+    .map((t) => t.reservationDeadline);
+  if (!deadlines.length) return;
+  wakeup = setTimeout(
+    () => {
+      const stored = localStorage.getItem(dataKey);
+      if (!stored) return;
+      const latest = JSON.parse(stored);
+      if (expireOrders(latest, nowSeconds(), time()))
+        localStorage.setItem(dataKey, JSON.stringify(latest));
+      scheduleExpiry(latest);
+    },
+    Math.max(0, Math.min(...deadlines) * 1000 - Date.now() + 50),
+  );
+}
+
 const find = (rows, id) => rows.find((r) => r.id === Number(id));
 function requireRow(row, message = "记录不存在") {
   if (!row) throw new Error(message);
@@ -34,6 +58,8 @@ export default async function adapter(config) {
     const nextHash = body?.newPassword ? await digest(body.newPassword) : null;
     const stored = localStorage.getItem(dataKey);
     const db = stored ? JSON.parse(stored) : seed();
+    if (expireOrders(db, nowSeconds(), time()))
+      localStorage.setItem(dataKey, JSON.stringify(db));
     const data = route(
       db,
       path,
@@ -46,6 +72,7 @@ export default async function adapter(config) {
     );
     if (!stored || config.method !== "get" || /^product\/\d+$/.test(path))
       localStorage.setItem(dataKey, JSON.stringify(db));
+    scheduleExpiry(db);
     return { ...response, data: { code: 200, data } };
   } catch (e) {
     return {
@@ -79,8 +106,28 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
       ? hash === db.credentials[u.id]
       : (b.password ?? b.oldPassword) ===
         (u.role === "ADMIN" ? "admin123" : "demo123");
+  function contacts(owner) {
+    const phone = b.phone?.trim() ?? owner?.phone;
+    const email = (b.email ?? owner?.email)?.trim().toLowerCase() || null;
+    if (!owner || b.phone != null)
+      requireRow(/^1[3-9][0-9]{9}$/.test(phone), "手机号格式不正确");
+    requireRow(
+      !phone || !users.some((u) => u !== owner && u.phone === phone),
+      "该手机号已被使用",
+    );
+    requireRow(
+      !email ||
+        !users.some(
+          (u) => u !== owner && u.email?.trim().toLowerCase() === email,
+        ),
+      "该联系邮箱已被使用",
+    );
+    return { phone, email };
+  }
   if (path === "user/login") {
-    const user = users.find((u) => [u.phone, u.username].includes(b.account));
+    const user =
+      users.find((u) => u.phone === b.account) ??
+      users.find((u) => u.username === b.account);
     requireRow(
       user?.status && validPassword(user),
       "演示账号或密码错误，或账号已禁用",
@@ -88,11 +135,14 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
     return { token: "demo:" + user.id, userInfo: user };
   }
   if (path === "user/register") {
-    requireRow(!users.some((u) => u.phone === b.phone), "手机号已注册");
+    const { phone, email } = contacts();
     const user = create(users, {
-      phone: b.phone,
-      username: b.phone,
-      nickname: "同学" + b.phone.slice(-4),
+      phone,
+      email,
+      username: users.some((u) => u.username === "u_" + phone)
+        ? "u_" + crypto.randomUUID()
+        : "u_" + phone,
+      nickname: "同学" + phone.slice(-4),
       role: "USER",
       status: 1,
     });
@@ -112,7 +162,14 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
   const nickname = (id) => find(users, id)?.nickname || "已注销用户";
   const favorite = (productId) =>
     db.favorites.find((f) => f.userId === uid && f.productId === productId);
-  const publicUser = ({ id, nickname, avatar, createTime }) => ({
+  const publicUser = ({
+    id,
+    nickname,
+    avatar,
+    createTime,
+    campusVerified,
+  }) => ({
+    campusVerified,
     id,
     nickname,
     avatar,
@@ -121,7 +178,9 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
   function editable(id) {
     requireRow(
       !transactions.some(
-        (t) => t.productId === id && ["PENDING", "PAID"].includes(t.status),
+        (t) =>
+          t.productId === id &&
+          ["PENDING", "ACCEPTED", "RECEIVED", "PAID"].includes(t.status),
       ),
       "商品有进行中的交易，暂不能修改",
     );
@@ -171,6 +230,10 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
   }
   if (group === "product" && id && method === "get") {
     const p = requireRow(find(products, id));
+    requireRow(
+      p.status !== "BLOCKED" || p.userId === uid || me?.role === "ADMIN",
+      "商品已被管理员下架",
+    );
     p.viewCount++;
     return listing(p);
   }
@@ -200,13 +263,54 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
   }
   if (group === "ai") return assistant(action, q, db);
   requireRow(me?.status, "请先登录有效演示账号");
+  if (path === "user/campus/send" || path === "user/campus/bind") {
+    const email = b.email.trim().toLowerCase();
+    requireRow(
+      email.length <= 75 &&
+        /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*@ncu\.edu\.cn$/.test(email),
+      "请输入有效的校园邮箱",
+    );
+    requireRow(!me.campusVerified, "已绑定校园邮箱");
+    db.campusCodes ??= {};
+    db.campusEmails ??= {};
+    const previous = db.campusCodes[uid];
+    if (path === "user/campus/send") {
+      requireRow(
+        !previous || Date.now() - previous.time >= 60000,
+        "请在上次发送 60 秒后重试",
+      );
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      db.campusCodes[uid] = { email, code, time: Date.now(), left: 5 };
+      return { demoCode: code };
+    }
+    requireRow(
+      previous && Date.now() - previous.time < 300000 && previous.left > 0,
+      "验证码已失效，请重新获取",
+    );
+    if (previous.email !== email || previous.code !== b.code) {
+      previous.left--;
+      localStorage.setItem(dataKey, JSON.stringify(db));
+      throw new Error("邮箱或验证码不正确");
+    }
+    requireRow(
+      !Object.values(db.campusEmails).includes(email),
+      "该校园邮箱已经绑定",
+    );
+    delete db.campusCodes[uid];
+    db.campusEmails[uid] = email;
+    me.campusVerified = true;
+    return true;
+  }
+  if (
+    path === "product/publish" ||
+    path === "transaction/create" ||
+    (group === "product" && part === "status" && q.status === "SELLING")
+  ) {
+    requireRow(me.campusVerified, "请先验证并绑定校园邮箱");
+  }
   if (path === "user/profile") {
     if (method === "put") {
-      requireRow(
-        !users.some((u) => u !== me && u.phone === b.phone),
-        "手机号已使用",
-      );
-      Object.assign(me, b);
+      Object.assign(me, contacts(me), { nickname: b.nickname ?? me.nickname });
     }
     return me;
   }
@@ -234,6 +338,7 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
       });
     const p = requireRow(find(products, id));
     requireRow(p.userId === uid, "只能管理自己的商品");
+    requireRow(p.status !== "BLOCKED", "商品已被管理员下架");
     editable(p.id);
     if (method === "delete") return remove(products, p);
     if (part === "status") {
@@ -290,15 +395,16 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
       );
     if (action === "create") {
       const p = requireRow(find(products, q.productId));
-      requireRow(p.status === "SELLING" && p.userId !== uid, "该商品无法购买");
+      requireRow(p.status === "SELLING" && p.userId !== uid, "该商品无法预约");
       editable(p.id);
-      p.status = "SOLD";
+      p.status = "RESERVED";
       return create(transactions, {
         snapshot: { ...p },
         productId: p.id,
         buyerId: uid,
         sellerId: p.userId,
         status: "PENDING",
+        reservationDeadline: nowSeconds() + reservationWindow,
         updateTime: now,
       });
     }
@@ -306,16 +412,38 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
     const p = listing(
       t.snapshot || find(products, t.productId) || { title: "已删除商品" },
     );
+    requireRow(part === "status" || method === "get", "无效的预约操作");
     if (part === "status") {
+      const seller = t.sellerId === uid,
+        pending = t.status === "PENDING";
+      const product = requireRow(find(products, t.productId));
       requireRow(
-        (q.status === "CANCELLED" || t.buyerId === uid) &&
-          { PENDING: ["PAID", "CANCELLED"], PAID: ["COMPLETED"] }[
-            t.status
-          ]?.includes(q.status),
-        "交易状态已变化",
+        ["RESERVED", "BLOCKED"].includes(product.status),
+        "商品状态已变化",
       );
-      if (q.status === "CANCELLED")
-        requireRow(find(products, t.productId)).status = "SELLING";
+      const valid = {
+        ACCEPTED: seller && pending,
+        CANCELLED: pending || t.status === "ACCEPTED",
+        RECEIVED: seller && ["ACCEPTED", "PAID"].includes(t.status),
+        COMPLETED: !seller && t.status === "RECEIVED",
+      };
+      requireRow(valid[q.status] === true, "预约状态或操作人不正确");
+      if (q.status === "ACCEPTED") {
+        requireRow(
+          b?.meetupAt > nowSeconds() &&
+            b.meetupPlace?.trim() &&
+            b.meetupPlace.length <= 120,
+          "请填写未来的面交时间和地点",
+        );
+        t.meetupAt = b.meetupAt;
+        t.meetupPlace = b.meetupPlace.trim();
+      }
+      if (q.status === "CANCELLED") {
+        t.cancelReason = seller && pending ? "REJECTED" : "MANUAL";
+        if (product.status !== "BLOCKED") product.status = "SELLING";
+      }
+      if (q.status === "COMPLETED" && product.status !== "BLOCKED")
+        product.status = "SOLD";
       return Object.assign(t, { status: q.status, updateTime: now });
     }
     const rating = ratings.find((r) => r.transactionId === t.id);
@@ -376,9 +504,27 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
     });
     if (action === "conversations") return summaries;
     if (action === "unread")
-      return { total: summaries.reduce((n, c) => n + c.unread, 0) };
+      return {
+        total: summaries.reduce((n, c) => n + c.unread, 0),
+        reservations: transactions.filter(
+          (t) =>
+            (t.sellerId === uid && ["PENDING", "PAID"].includes(t.status)) ||
+            (t.buyerId === uid && t.status === "RECEIVED") ||
+            ([t.sellerId, t.buyerId].includes(uid) &&
+              t.status === "ACCEPTED" &&
+              t.meetupAt <= nowSeconds()),
+        ).length,
+      };
     if (action === "conversation") {
-      const other = Number(b.sellerId);
+      let other = Number(b.sellerId);
+      if (b.transactionId) {
+        const order = requireRow(find(transactions, b.transactionId));
+        requireRow(
+          [order.buyerId, order.sellerId].includes(uid),
+          "无权联系该预约的交易方",
+        );
+        other = order.buyerId === uid ? order.sellerId : order.buyerId;
+      }
       const chat =
         mine.find((c) => c.members.includes(other)) ||
         create(chats, { members: [uid, other], messages: [] });
@@ -426,7 +572,30 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
     if (method === "post" && action === "categories")
       return create(categories, b);
     const row = requireRow(find(rows, part));
-    if (action === "products") editable(row.id);
+    requireRow(action !== "transactions", "订单仅供查看");
+    if (action === "reports") {
+      requireRow(row.status === "PENDING", "该举报已处理");
+      requireRow(
+        ["RESOLVED", "DISMISSED"].includes(q.status),
+        "无效的举报处理结果",
+      );
+      if (q.status === "RESOLVED")
+        requireRow(find(products, row.productId), "商品不存在").status =
+          "BLOCKED";
+      return (row.status = q.status);
+    }
+    if (action === "products") {
+      if (["BLOCKED", "TAKEN_DOWN"].includes(q.status))
+        return (row.status = "BLOCKED");
+      editable(row.id);
+      if (method !== "delete") {
+        requireRow(
+          q.status === "UNBLOCK" && row.status === "BLOCKED",
+          "无效的商品操作",
+        );
+        return (row.status = "TAKEN_DOWN");
+      }
+    }
     if (method === "delete") return remove(rows, row);
     if (action === "categories") return Object.assign(row, b);
     row.status = action === "users" ? 1 - row.status : q.status;
@@ -466,7 +635,7 @@ function assistant(action, q, db) {
           ? "点击顶部「发布商品」，填写成色、售价与面交地点后提交。"
           : /收藏/.test(q.question)
             ? "在商品详情点击「收藏」，再从头像菜单打开「我的收藏」。"
-            : "在商品页点击「立即购买」，从头像菜单进入「我的交易」模拟付款和收货。演示不会真实扣款。",
+            : "在商品页预约购买，双方在「我的交易」中联系，卖家接受预约并填写面交安排。线下交接后卖家确认收款，买家确认收货。",
       };
     case "risk-check":
       return {
