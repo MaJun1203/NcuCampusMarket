@@ -10,7 +10,8 @@
         :key="card.key"
         @click="showTable(card.key)"
       >
-        <span>{{ card.label }} ›</span><strong>{{ card.value }}</strong
+        <span>{{ card.label }} ›</span
+        ><strong>{{ stats[card.field] ?? 0 }}</strong
         ><el-icon><component :is="card.icon" /></el-icon>
       </button>
     </div>
@@ -27,16 +28,15 @@
     <!-- Detail Table Dialog -->
     <el-dialog
       v-model="dialogVisible"
-      :title="dialogTitle"
+      :title="detail.title"
       width="800px"
       top="5vh"
     >
       <div
-        v-if="currentDetailApi && currentDetailApi !== 'admin/reports'"
+        v-if="detail.searchable"
         style="margin-bottom: 10px; display: flex; gap: 10px"
       >
         <el-input
-          v-if="currentDetailApi !== 'admin/reports'"
           v-model="searchKeyword"
           placeholder="搜索关键词..."
           clearable
@@ -48,7 +48,7 @@
           v-if="searchKeyword"
           @click="
             searchKeyword = '';
-            loadDetailData();
+            searchDetail();
           "
           >重置</el-button
         >
@@ -64,7 +64,7 @@
           label="操作"
           width="160"
           fixed="right"
-          v-if="currentDetailApi && currentDetailApi.includes('reports')"
+          v-if="detail.api === 'admin/reports'"
         >
           <template #default
             ><router-link to="/admin/reports"
@@ -73,17 +73,14 @@
           >
         </el-table-column>
         <el-table-column
-          v-for="col in detailColumns"
+          v-for="col in detail.columns"
           :key="col.prop"
           :prop="col.prop"
           :label="col.label"
           :width="col.width"
           :min-width="col.minWidth"
-        >
-          <template #default="{ row }" v-if="col.formatter">
-            <component :is="col.formatter(row)" />
-          </template>
-        </el-table-column>
+          :formatter="col.formatter"
+        />
       </el-table>
       <el-pagination
         v-if="detailTotal > pageSize"
@@ -100,50 +97,35 @@
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick, onUnmounted } from "vue";
-import {
-  User,
-  Goods,
-  ShoppingBag,
-  List,
-  Coin,
-  WarningFilled,
-} from "@element-plus/icons-vue";
+import { ref, shallowRef, onMounted, nextTick, onUnmounted } from "vue";
+import { productStatusLabel } from "../productStatus";
+import { reservationLabel } from "../reservations";
 import request from "../api/request";
 
-// Stat cards
-const statCards = ref([
-  { key: "users", label: "用户总数", value: 0, icon: "User", color: "#0066ee" },
-  {
-    key: "products",
-    label: "商品总数",
-    value: 0,
-    icon: "Goods",
-    color: "#19ae99",
-  },
+const stats = ref({});
+const statCards = [
+  { key: "users", label: "用户总数", field: "userCount", icon: "User" },
+  { key: "products", label: "商品总数", field: "productCount", icon: "Goods" },
   {
     key: "selling",
     label: "出售中",
-    value: 0,
+    field: "sellingCount",
     icon: "ShoppingBag",
-    color: "#839bec",
   },
-  { key: "sold", label: "已售出", value: 0, icon: "List", color: "#909399" },
+  { key: "sold", label: "已售出", field: "soldCount", icon: "List" },
   {
     key: "transactions",
     label: "交易总数",
-    value: 0,
+    field: "transactionCount",
     icon: "Coin",
-    color: "#f56c6c",
   },
   {
     key: "reports",
     label: "待处理举报",
-    value: 0,
+    field: "pendingReportCount",
     icon: "WarningFilled",
-    color: "#d81e06",
   },
-]);
+];
 
 // Chart refs
 const lineChartRef = ref(null);
@@ -151,14 +133,12 @@ const pieChartRef = ref(null);
 
 // Detail dialog
 const dialogVisible = ref(false);
-const dialogTitle = ref("");
+const detail = shallowRef({});
 const detailData = ref([]);
 const detailLoading = ref(false);
 const detailTotal = ref(0);
 const detailPage = ref(1);
-const detailColumns = ref([]);
 const pageSize = 15;
-const currentDetailApi = ref("");
 const searchKeyword = ref("");
 
 function searchDetail() {
@@ -170,7 +150,7 @@ const apis = {
   users: {
     title: "用户列表",
     api: "admin/users",
-    params: {},
+    searchable: true,
     columns: [
       { prop: "id", label: "ID", width: "70" },
       { prop: "username", label: "用户名", minWidth: "120" },
@@ -183,12 +163,17 @@ const apis = {
   products: {
     title: "商品列表",
     api: "admin/products",
-    params: {},
+    searchable: true,
     columns: [
       { prop: "id", label: "ID", width: "70" },
       { prop: "title", label: "商品名称", minWidth: "180" },
       { prop: "price", label: "价格", width: "90" },
-      { prop: "status", label: "状态", width: "80" },
+      {
+        prop: "status",
+        label: "状态",
+        width: "100",
+        formatter: (row) => productStatusLabel(row.status),
+      },
       { prop: "viewCount", label: "浏览量", width: "80" },
       { prop: "createTime", label: "发布时间", minWidth: "160" },
     ],
@@ -196,7 +181,6 @@ const apis = {
   selling: {
     title: "出售中商品",
     api: "admin/products/selling",
-    params: {},
     columns: [
       { prop: "id", label: "ID", width: "70" },
       { prop: "title", label: "商品名称", minWidth: "180" },
@@ -208,7 +192,6 @@ const apis = {
   sold: {
     title: "已售出商品",
     api: "admin/products/sold",
-    params: {},
     columns: [
       { prop: "id", label: "ID", width: "70" },
       { prop: "title", label: "商品名称", minWidth: "180" },
@@ -219,11 +202,15 @@ const apis = {
   transactions: {
     title: "交易列表",
     api: "admin/transactions",
-    params: {},
     columns: [
       { prop: "id", label: "ID", width: "70" },
       { prop: "productId", label: "商品ID", width: "80" },
-      { prop: "status", label: "状态", width: "80" },
+      {
+        prop: "status",
+        label: "状态",
+        width: "115",
+        formatter: reservationLabel,
+      },
       { prop: "createTime", label: "创建时间", minWidth: "160" },
     ],
   },
@@ -246,11 +233,7 @@ function showTable(key) {
   detailData.value = [];
   detailTotal.value = 0;
 
-  const cfg = apis[key];
-  if (!cfg) return;
-  dialogTitle.value = cfg.title;
-  detailColumns.value = cfg.columns;
-  currentDetailApi.value = cfg.api;
+  detail.value = apis[key];
   searchKeyword.value = "";
   loadDetailData();
 }
@@ -259,12 +242,10 @@ async function loadDetailData() {
   detailLoading.value = true;
   dialogVisible.value = true;
   try {
-    const cfg = Object.values(apis).find(
-      (a) => a.api === currentDetailApi.value,
-    );
-    const params = { page: detailPage.value, pageSize, ...(cfg?.params || {}) };
-    if (searchKeyword.value) params.keyword = searchKeyword.value;
-    const res = await request.get(currentDetailApi.value, { params });
+    const { api, params: filters, searchable } = detail.value;
+    const params = { page: detailPage.value, pageSize, ...filters };
+    if (searchable && searchKeyword.value) params.keyword = searchKeyword.value;
+    const res = await request.get(api, { params });
     const d = res.data;
     detailData.value = d?.records || [];
     detailTotal.value = d?.total || 0;
@@ -275,7 +256,6 @@ async function loadDetailData() {
   }
 }
 
-let dailyStats = [];
 let charts = [];
 const observer = new ResizeObserver(() =>
   charts.forEach((chart) => chart.resize()),
@@ -297,13 +277,8 @@ async function loadCharts() {
 
 function initLineChart(echarts) {
   const chart = echarts.init(lineChartRef.value);
-  const api = statCards.value.reduce((acc, s) => {
-    acc[s.key] = s;
-    return acc;
-  }, {});
-
-  // Transform dailyStats for chart
-  const dates = (dailyStats || []).map((d) => d.date);
+  const dailyStats = stats.value.dailyStats ?? [];
+  const dates = dailyStats.map((d) => d.date);
   charts.push(chart);
   chart.setOption({
     tooltip: { trigger: "axis" },
@@ -316,7 +291,7 @@ function initLineChart(echarts) {
         name: "新增用户",
         type: "line",
         smooth: true,
-        data: (dailyStats || []).map((d) => d.newUsers),
+        data: dailyStats.map((d) => d.newUsers),
         itemStyle: { color: "#0066ee" },
         areaStyle: { color: "rgba(0,102,238,0.1)" },
       },
@@ -324,7 +299,7 @@ function initLineChart(echarts) {
         name: "新增商品",
         type: "line",
         smooth: true,
-        data: (dailyStats || []).map((d) => d.newProducts),
+        data: dailyStats.map((d) => d.newProducts),
         itemStyle: { color: "#19ae99" },
         areaStyle: { color: "rgba(25,174,153,0.1)" },
       },
@@ -332,7 +307,7 @@ function initLineChart(echarts) {
         name: "新增交易",
         type: "line",
         smooth: true,
-        data: (dailyStats || []).map((d) => d.newTransactions),
+        data: dailyStats.map((d) => d.newTransactions),
         itemStyle: { color: "#839bec" },
         areaStyle: { color: "rgba(131,155,236,0.1)" },
       },
@@ -342,10 +317,7 @@ function initLineChart(echarts) {
 
 function initPieChart(echarts) {
   const chart = echarts.init(pieChartRef.value);
-  const s = statCards.value.reduce((acc, c) => {
-    acc[c.key] = c.value;
-    return acc;
-  }, {});
+  const { sellingCount = 0, soldCount = 0, productCount = 0 } = stats.value;
   charts.push(chart);
   chart.setOption({
     tooltip: { trigger: "item", formatter: "{b}: {c} ({d}%)" },
@@ -360,20 +332,17 @@ function initPieChart(echarts) {
         emphasis: { label: { show: false, fontSize: 16, fontWeight: "bold" } },
         data: [
           {
-            value: s.selling || 0,
+            value: sellingCount,
             name: "出售中",
             itemStyle: { color: "#839bec" },
           },
           {
-            value: s.sold || 0,
+            value: soldCount,
             name: "已售出",
             itemStyle: { color: "#19ae99" },
           },
           {
-            value: Math.max(
-              0,
-              (s.products || 0) - (s.selling || 0) - (s.sold || 0),
-            ),
+            value: Math.max(0, productCount - sellingCount - soldCount),
             name: "其他",
             itemStyle: { color: "#909399" },
           },
@@ -386,17 +355,8 @@ function initPieChart(echarts) {
 onMounted(refresh);
 async function refresh() {
   try {
-    const res = await request.get("/admin/dashboard");
-    const d = res.data;
-    if (d) {
-      statCards.value[0].value = d.userCount || 0;
-      statCards.value[1].value = d.productCount || 0;
-      statCards.value[2].value = d.sellingCount || 0;
-      statCards.value[3].value = d.soldCount || 0;
-      statCards.value[4].value = d.transactionCount || 0;
-      statCards.value[5].value = d.pendingReportCount || 0;
-      dailyStats = d.dailyStats || [];
-    }
+    const { data } = await request.get("/admin/dashboard");
+    stats.value = data ?? {};
     await nextTick();
     await loadCharts();
   } catch (e) {

@@ -17,7 +17,7 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(com.campustrade.service.impl.TransactionServiceImpl.ReservationExpired.class)
-    public Result<?> paymentExpired(IllegalStateException e) {
+    public Result<?> reservationExpired(IllegalStateException e) {
         return Result.error(409, e.getMessage());
     }
 

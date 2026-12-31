@@ -53,7 +53,7 @@
         <el-table-column prop="status" label="状态" width="100">
           <template #default="{ row }">
             <el-tag :type="statusType(row.status)" size="small">{{
-              statusText(row.status)
+              productStatusLabel(row.status)
             }}</el-tag>
           </template>
         </el-table-column>
@@ -88,6 +88,7 @@
 </template>
 
 <script setup>
+import { productStatusLabel } from "../productStatus";
 import { cellLabel } from "../components/adminTable";
 import { ref, onMounted } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
@@ -102,17 +103,6 @@ const keyword = ref("");
 
 onMounted(() => fetchData());
 
-function statusText(s) {
-  return (
-    {
-      RESERVED: "已预约",
-      SELLING: "出售中",
-      SOLD: "已售出",
-      TAKEN_DOWN: "已下架",
-      BLOCKED: "违规下架",
-    }[s] || s
-  );
-}
 function statusType(s) {
   return (
     {

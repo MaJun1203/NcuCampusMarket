@@ -44,6 +44,7 @@
 </template>
 
 <script setup>
+import { reservationLabel, meetupText } from "../reservations";
 import { cellLabel } from "../components/adminTable";
 import { ref, onMounted } from "vue";
 import request from "../api/request";
@@ -56,7 +57,6 @@ const pageSize = 20;
 
 onMounted(() => fetchData());
 
-import { reservationLabel, meetupText } from "../reservations";
 function statusType(s) {
   return (
     {

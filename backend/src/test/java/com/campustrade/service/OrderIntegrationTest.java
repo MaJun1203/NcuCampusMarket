@@ -41,7 +41,7 @@ class OrderIntegrationTest {
             context.registerBean(OrderExpiryJob.class, () -> new OrderExpiryJob(transactions,orders));
             context.refresh();
             org.awaitility.Awaitility.await().atMost(5,TimeUnit.SECONDS)
-                    .until(() -> "TIMEOUT".equals(orders.getDetail(id).getCancelReason()));
+                    .until(() -> "TIMEOUT".equals(transactions.selectById(id).getCancelReason()));
         }
         assertEquals("SELLING",db.queryForObject("SELECT status FROM product WHERE id=1",String.class));
     }
@@ -52,15 +52,15 @@ class OrderIntegrationTest {
         var row = orders.getMyTransactions(2L,1,10).getRecords().get(0);
         assertTrue(row.getReservationDeadline()-row.getServerTime() >= 86398);
         job.sweep();
-        assertEquals("PENDING",orders.getDetail(id).getStatus());
+        assertEquals("PENDING",transactions.selectById(id).getStatus());
         expireNow(id);
         job.sweep();
-        assertEquals("CANCELLED",orders.getDetail(id).getStatus());
-        assertEquals("TIMEOUT",orders.getDetail(id).getCancelReason());
+        assertEquals("CANCELLED",transactions.selectById(id).getStatus());
+        assertEquals("TIMEOUT",transactions.selectById(id).getCancelReason());
         Long next = orders.create(3L,1L);
         assertFalse(orders.cancelExpired(id));
         job.sweep();
-        assertEquals("PENDING",orders.getDetail(next).getStatus());
+        assertEquals("PENDING",transactions.selectById(next).getStatus());
         assertThrows(IllegalStateException.class,()->orders.create(4L,1L));
     }
 
@@ -69,7 +69,7 @@ class OrderIntegrationTest {
         expireNow(id);
         assertThrows(com.campustrade.service.impl.TransactionServiceImpl.ReservationExpired.class,
                 ()->accept(id));
-        assertEquals("TIMEOUT",orders.getDetail(id).getCancelReason());
+        assertEquals("TIMEOUT",transactions.selectById(id).getCancelReason());
         assertNotNull(orders.create(3L,1L));
     }
 
@@ -101,7 +101,7 @@ class OrderIntegrationTest {
         products.moderateStatus(1L,"BLOCKED");
         orders.updateStatus(1L,id,"RECEIVED");
         orders.updateStatus(2L,id,"COMPLETED");
-        assertEquals("COMPLETED",orders.getDetail(id).getStatus());
+        assertEquals("COMPLETED",transactions.selectById(id).getStatus());
         assertEquals("BLOCKED",db.queryForObject("SELECT status FROM product WHERE id=1",String.class));
     }
 
@@ -144,7 +144,7 @@ class OrderIntegrationTest {
         assertEquals(1,transactions.reminders(2L));
         http.perform(get("/api/admin/transactions").header("Authorization",admin))
                 .andExpect(jsonPath("$.data.records[0].status").value("ACCEPTED"));
-        assertEquals("ACCEPTED",orders.getDetail(id).getStatus());
+        assertEquals("ACCEPTED",transactions.selectById(id).getStatus());
         orders.updateStatus(1L,id,"RECEIVED");
         assertEquals(0,transactions.reminders(1L));
         assertEquals(1,transactions.reminders(2L));
@@ -161,7 +161,7 @@ class OrderIntegrationTest {
         assertThrows(IllegalArgumentException.class,()->orders.updateStatus(1L,id,"ACCEPTED",transactions.nowSeconds()+60,"  "));
         assertThrows(IllegalStateException.class,()->orders.updateStatus(2L,id,"PAID"));
         accept(id);
-        assertEquals("前湖校区 · 图书馆", orders.getDetail(id).getMeetupPlace());
+        assertEquals("前湖校区 · 图书馆", transactions.selectById(id).getMeetupPlace());
         expireNow(id);
         assertFalse(orders.cancelExpired(id));
         assertThrows(IllegalStateException.class,()->orders.updateStatus(2L,id,"RECEIVED"));
@@ -177,7 +177,7 @@ class OrderIntegrationTest {
             Long id=orders.create(2L,1L);
             accept(id);
             orders.updateStatus(userId,id,"CANCELLED");
-            assertEquals("MANUAL",orders.getDetail(id).getCancelReason());
+            assertEquals("MANUAL",transactions.selectById(id).getCancelReason());
             assertEquals("SELLING",db.queryForObject("SELECT status FROM product WHERE id=1",String.class));
         }
     }
@@ -198,7 +198,7 @@ class OrderIntegrationTest {
         expireNow(id);
         new OrderExpiryJob(transactions,orders).sweep();
         assertFalse(orders.cancelExpired(id));
-        assertEquals("RECEIVED",orders.getDetail(id).getStatus());
+        assertEquals("RECEIVED",transactions.selectById(id).getStatus());
         orders.updateStatus(2L,id,"COMPLETED");
     }
 
@@ -207,7 +207,7 @@ class OrderIntegrationTest {
         expireNow(id);
         db.update("UPDATE product SET status='TAKEN_DOWN'");
         assertThrows(IllegalStateException.class,()->orders.cancelExpired(id));
-        assertEquals("PENDING",orders.getDetail(id).getStatus());
+        assertEquals("PENDING",transactions.selectById(id).getStatus());
         db.update("UPDATE product SET status='RESERVED'");
         assertTrue(orders.cancelExpired(id));
     }
@@ -220,7 +220,7 @@ class OrderIntegrationTest {
             var a = workers.submit(()->orders.cancelExpired(id));
             var b = workers.submit(()->orders.cancelExpired(id));
             assertNotEquals(a.get(10,TimeUnit.SECONDS), b.get(10,TimeUnit.SECONDS));
-            assertEquals("TIMEOUT",orders.getDetail(id).getCancelReason());
+            assertEquals("TIMEOUT",transactions.selectById(id).getCancelReason());
         } finally { workers.shutdownNow(); }
     }
 
@@ -237,6 +237,21 @@ class OrderIntegrationTest {
         var result = samples.collect("NCU pro","数码","全新",null);
         assertEquals("[189.00]", String.valueOf(result.get("completed")));
         assertEquals("[]", String.valueOf(samples.collect("NCU pro","数码","全新",1L).get("completed")));
+    }
+
+    @Test void sellerRatingsKeepOneDetailPerTransaction() throws Exception {
+        db.execute("CREATE TABLE rating(transaction_id BIGINT UNIQUE, seller_id BIGINT, score INT, content VARCHAR)");
+        String auth = "Bearer " + jwt.generateToken(2L,"USER");
+        http.perform(get("/api/rating/seller/1").header("Authorization",auth))
+                .andExpect(jsonPath("$.data.count").value(0)).andExpect(jsonPath("$.data.avgScore").value(0.0));
+        db.update("INSERT INTO `transaction`(id,product_id,status) VALUES (10,1,'COMPLETED'),(11,1,'COMPLETED')");
+        db.update("INSERT INTO rating VALUES (10,1,4,'good'),(11,1,5,'great'),(12,2,1,'other')");
+        http.perform(get("/api/rating/seller/1").header("Authorization",auth))
+                .andExpect(jsonPath("$.data.count").value(2))
+                .andExpect(jsonPath("$.data.avgScore").value(4.5))
+                .andExpect(jsonPath("$.data.detailRatings.length()").value(2))
+                .andExpect(jsonPath("$.data.detailRatings[0].productId").value(1))
+                .andExpect(jsonPath("$.data.detailRatings[0].count").value(1));
     }
 
     @Test void marketPriceRejectsOutliers() {
@@ -416,7 +431,7 @@ class OrderIntegrationTest {
     @Test void staleCancellationCannotUnlockNextSale() {
         Long id=orders.create(2L,1L);
         orders.updateStatus(1L,id,"CANCELLED");
-        assertEquals("REJECTED",orders.getDetail(id).getCancelReason());
+        assertEquals("REJECTED",transactions.selectById(id).getCancelReason());
         orders.create(3L,1L);
         assertThrows(IllegalStateException.class,()->orders.updateStatus(2L,id,"CANCELLED"));
         assertThrows(IllegalStateException.class,()->orders.create(4L,1L));
