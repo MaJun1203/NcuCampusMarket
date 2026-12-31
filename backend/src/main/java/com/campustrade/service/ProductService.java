@@ -1,7 +1,6 @@
 package com.campustrade.service;
 import com.campustrade.dto.ProductPublishDto;
 import com.campustrade.dto.ProductSearchDto;
-import com.campustrade.entity.Product;
 import com.campustrade.vo.ProductDetailVo;
 import com.campustrade.vo.ProductListVo;
 import com.baomidou.mybatisplus.core.metadata.IPage;

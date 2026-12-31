@@ -9,13 +9,7 @@
           loading="lazy"
         /><el-icon v-else size="44"><Picture /></el-icon>
         <span v-if="item.status && item.status !== 'SELLING'">{{
-          item.status === "BLOCKED"
-            ? "违规下架"
-            : item.status === "RESERVED"
-              ? "已预约"
-              : item.status === "SOLD"
-                ? "已售出"
-                : "已下架"
+          productStatusLabel(item.status)
         }}</span>
       </div>
       <div class="listing-info">
@@ -34,5 +28,6 @@
   </article>
 </template>
 <script setup>
+import { productStatusLabel } from "../productStatus";
 defineProps({ item: { type: Object, required: true } });
 </script>

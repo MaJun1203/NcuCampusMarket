@@ -216,7 +216,6 @@
 <script setup>
 import { ref, reactive, onMounted, onUnmounted } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
-import { Loading } from "@element-plus/icons-vue";
 import { useRouter } from "vue-router";
 import { getOrCreateConversation } from "../api/chat";
 import { useUserStore } from "../stores/user";

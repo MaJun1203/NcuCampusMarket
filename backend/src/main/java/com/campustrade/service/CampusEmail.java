@@ -3,7 +3,10 @@ package com.campustrade.service;
 import jakarta.annotation.PreDestroy;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -81,8 +84,13 @@ public class CampusEmail {
         if (!verified(userId)) throw new Failure(403, "请先验证并绑定校园邮箱");
     }
 
-    private static String digest(String value) {
-        return cn.hutool.crypto.digest.DigestUtil.sha256Hex(value.getBytes(StandardCharsets.UTF_8));
+    static String digest(String value) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("当前 Java 环境缺少 SHA-256", e);
+        }
     }
 
     private long run(String script, List<String> keys, String proof) {

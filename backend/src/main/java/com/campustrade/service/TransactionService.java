@@ -8,6 +8,5 @@ public interface TransactionService {
     void updateStatus(Long userId, Long transactionId, String status);
     void updateStatus(Long userId, Long transactionId, String status, Long meetupAt, String meetupPlace);
     IPage<Transaction> getMyTransactions(Long userId, int page, int pageSize);
-    Transaction getDetail(Long id);
     TransactionDetailVo getDetailWithInfo(Long id, Long currentUserId);
 }

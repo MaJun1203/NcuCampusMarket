@@ -10,9 +10,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -66,29 +63,12 @@ public class RatingController {
 
     @GetMapping("/seller/{sellerId}")
     public Result<Map<String, Object>> sellerStats(@PathVariable Long sellerId) {
-        List<Rating> list = ratingMapper.selectList(
-            new LambdaQueryWrapper<Rating>().eq(Rating::getSellerId, sellerId));
-        Map<String, Object> data = new HashMap<>();
-        data.put("count", list.size());
-        double avg = list.stream().mapToInt(Rating::getScore).average().orElse(0);
-        data.put("avgScore", Math.round(avg * 10) / 10.0);
-
-        Map<Long, List<Rating>> byTransaction = list.stream()
-            .collect(java.util.stream.Collectors.groupingBy(Rating::getTransactionId));
-        List<Map<String, Object>> detailRatings = new ArrayList<>();
-        for (Map.Entry<Long, List<Rating>> entry : byTransaction.entrySet()) {
-            Map<String, Object> item = new HashMap<>();
-            item.put("transactionId", entry.getKey());
-            Rating firstRating = entry.getValue().get(0);
-            Transaction tx = transactionMapper.selectById(firstRating.getTransactionId());
-            item.put("productId", tx != null ? tx.getProductId() : null);
-            item.put("content", firstRating.getContent());
-            double productAvg = entry.getValue().stream().mapToInt(Rating::getScore).average().orElse(0);
-            item.put("score", Math.round(productAvg * 10) / 10.0);
-            item.put("count", entry.getValue().size());
-            detailRatings.add(item);
-        }
-        data.put("detailRatings", detailRatings);
+        var ratings = ratingMapper.sellerRatings(sellerId);
+        double average = ratings.stream().mapToInt(RatingMapper.SellerRating::score).average().orElse(0);
+        Map<String, Object> data = Map.of(
+                "count", ratings.size(),
+                "avgScore", Math.round(average * 10) / 10.0,
+                "detailRatings", ratings);
         return Result.success(data);
     }
 }

@@ -46,7 +46,7 @@ class CampusEmailTest {
             service.bind(101L,email,inbox.code);
             assertTrue(service.verified(101L));
             assertThrows(CampusEmail.Failure.class,()->service.bind(101L,email,inbox.code));
-            redis.del("ncu:campus:email:" + cn.hutool.crypto.digest.DigestUtil.sha256Hex(email));
+            redis.del("ncu:campus:email:" + CampusEmail.digest(email));
             service.send(102L,email,"localhost");
             assertEquals(409,assertThrows(CampusEmail.Failure.class,()->service.bind(102L,email,inbox.code)).code);
             assertFalse(service.verified(102L));

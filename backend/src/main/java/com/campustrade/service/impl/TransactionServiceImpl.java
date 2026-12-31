@@ -1,6 +1,9 @@
 package com.campustrade.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.campustrade.service.PurchaseGate;
+import org.springframework.beans.factory.annotation.Value;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.campustrade.entity.Product;
@@ -24,12 +27,12 @@ import java.util.List;
 @Service
 public class TransactionServiceImpl implements TransactionService {
 
-    @Autowired private com.campustrade.service.PurchaseGate gate;
+    @Autowired private PurchaseGate gate;
     @Autowired private TransactionMapper transactionMapper;
     @Autowired private ProductMapper productMapper;
     @Autowired private UserMapper userMapper;
     @Autowired private CampusEmail campus;
-    @org.springframework.beans.factory.annotation.Value("${RESERVATION_TIMEOUT_MINUTES:1440}")
+    @Value("${RESERVATION_TIMEOUT_MINUTES:1440}")
     private int reservationMinutes;
 
     public static final class ReservationExpired extends IllegalStateException {
@@ -90,7 +93,7 @@ public class TransactionServiceImpl implements TransactionService {
         };
         if (!allowed) throw new IllegalStateException("当前状态或身份不允许此操作，请刷新预约");
         boolean blocked = "BLOCKED".equals(productMapper.lockStatus(tx.getProductId()));
-        var change = new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<Transaction>()
+        var change = new LambdaUpdateWrapper<Transaction>()
                 .eq(Transaction::getId, transactionId).eq(Transaction::getStatus, expected)
                 .set(Transaction::getStatus, status).setSql("update_time=CURRENT_TIMESTAMP");
         if (pending) change.apply("reservation_deadline > UNIX_TIMESTAMP()");
@@ -103,7 +106,7 @@ public class TransactionServiceImpl implements TransactionService {
         if ("CANCELLED".equals(status))
             change.set(Transaction::getCancelReason, seller && pending ? "REJECTED" : "MANUAL");
         if (transactionMapper.update(null, change) != 1) {
-            if ("PENDING".equals(expected) && expireLocked(tx, blocked)) throw new ReservationExpired();
+            if (pending && expireLocked(tx, blocked)) throw new ReservationExpired();
             throw new IllegalStateException("交易状态已变化，请刷新");
         }
         if (blocked) return; // 预约可以结束，但不能覆盖管理员下架状态。
@@ -144,15 +147,11 @@ public class TransactionServiceImpl implements TransactionService {
     }
 
     @Override
-    public Transaction getDetail(Long id) {
-        return transactionMapper.selectById(id);
-    }
-
-    @Override
     public TransactionDetailVo getDetailWithInfo(Long id, Long currentUserId) {
         Transaction t = transactionMapper.selectById(id);
         if (t == null) throw new RuntimeException("交易不存在");
-        if (!t.getBuyerId().equals(currentUserId) && !t.getSellerId().equals(currentUserId)) {
+        boolean buyer = t.getBuyerId().equals(currentUserId);
+        if (!buyer && !t.getSellerId().equals(currentUserId)) {
             throw new RuntimeException("无权查看该交易");
         }
 
@@ -160,14 +159,7 @@ public class TransactionServiceImpl implements TransactionService {
         BeanUtils.copyProperties(t, vo);
         vo.setServerTime(transactionMapper.nowSeconds());
 
-        // Determine role
-        if (t.getBuyerId().equals(currentUserId)) {
-            vo.setMyRole("买家");
-        } else if (t.getSellerId().equals(currentUserId)) {
-            vo.setMyRole("卖家");
-        } else {
-            vo.setMyRole("未知");
-        }
+        vo.setMyRole(buyer ? "买家" : "卖家");
 
         // Product info
         Product product = productMapper.selectById(t.getProductId());
@@ -197,9 +189,11 @@ public class TransactionServiceImpl implements TransactionService {
                 new LambdaQueryWrapper<Rating>()
                     .eq(Rating::getTransactionId, t.getId())
                     .eq(Rating::getUserId, currentUserId));
-                    vo.setMyRating(rating != null ? rating.getScore() : null);
-                    vo.setMyRatingId(rating != null ? rating.getId() : null);
-                    vo.setMyRatingContent(rating != null ? rating.getContent() : null);
+            if (rating != null) {
+                vo.setMyRating(rating.getScore());
+                vo.setMyRatingId(rating.getId());
+                vo.setMyRatingContent(rating.getContent());
+            }
 
             List<Rating> sellerRatings = ratingMapper.selectList(
                 new LambdaQueryWrapper<Rating>()

@@ -1,5 +1,4 @@
 package com.campustrade.service;
-import com.campustrade.entity.Message;
 import com.campustrade.vo.MessageVo;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 public interface MessageService {

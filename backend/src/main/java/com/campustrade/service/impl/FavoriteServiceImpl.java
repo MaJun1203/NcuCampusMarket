@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.campustrade.entity.Favorite;
 import com.campustrade.entity.Product;
-import com.campustrade.entity.User;
 import com.campustrade.mapper.FavoriteMapper;
 import com.campustrade.mapper.ProductMapper;
 import com.campustrade.mapper.UserMapper;

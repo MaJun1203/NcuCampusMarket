@@ -1,7 +1,7 @@
 import { tokenKey, userKey } from "../session";
 import { defineStore } from "pinia";
 import { ref, computed } from "vue";
-import { login as loginApi, register as registerApi, getProfile } from "../api/user";
+import { login as loginApi, register as registerApi } from "../api/user";
 
 export const useUserStore = defineStore("user", () => {
   const token = ref(localStorage.getItem(tokenKey) || "");
@@ -18,9 +18,8 @@ export const useUserStore = defineStore("user", () => {
   async function login(loginData) {
     const res = await loginApi(loginData);
     token.value = res.data.token;
-    userInfo.value = res.data.userInfo;
+    setUserInfo(res.data.userInfo);
     localStorage.setItem(tokenKey, res.data.token);
-    localStorage.setItem(userKey, JSON.stringify(res.data.userInfo));
   }
 
   async function register(registerData) {

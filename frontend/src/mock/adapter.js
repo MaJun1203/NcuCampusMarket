@@ -2,7 +2,12 @@ import { dataKey, tokenKey } from "../session";
 import { seed, time } from "./seed";
 import { imageUrl, imageKeys, compress } from "./images";
 
-import { expireOrders, nowSeconds, reservationWindow } from "./orderExpiry";
+import {
+  expireOrders,
+  isOpenOrder,
+  nowSeconds,
+  reservationWindow,
+} from "./orderExpiry";
 
 let wakeup;
 function scheduleExpiry(db) {
@@ -177,11 +182,7 @@ function route(db, path, method, q, b, photo, hash, nextHash) {
   });
   function editable(id) {
     requireRow(
-      !transactions.some(
-        (t) =>
-          t.productId === id &&
-          ["PENDING", "ACCEPTED", "RECEIVED", "PAID"].includes(t.status),
-      ),
+      !transactions.some((t) => t.productId === id && isOpenOrder(t)),
       "商品有进行中的交易，暂不能修改",
     );
   }
